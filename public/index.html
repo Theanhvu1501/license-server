@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>License Admin</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      body {
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+          sans-serif;
+        margin: 0;
+        padding: 0;
+        background: radial-gradient(circle at top left, #1d4ed8, #020617 55%);
+        color: #111827;
+      }
+
+      .shell {
+        min-height: 100vh;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 24px 16px;
+      }
+
+      .container {
+        width: 100%;
+        max-width: 1040px;
+        padding: 24px 28px 28px;
+        background: rgba(15, 23, 42, 0.96);
+        border-radius: 16px;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        backdrop-filter: blur(16px);
+        color: #e5e7eb;
+      }
+
+      .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        margin-bottom: 20px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 22px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .logo-dot {
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        background: conic-gradient(
+          from 220deg,
+          #22c55e,
+          #3b82f6,
+          #a855f7,
+          #22c55e
+        );
+        box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.8),
+          0 0 20px rgba(59, 130, 246, 0.7);
+      }
+
+      .subtitle {
+        margin: 4px 0 0;
+        color: #9ca3af;
+        font-size: 13px;
+      }
+
+      form {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 16px;
+        align-items: flex-end;
+      }
+
+      label {
+        font-size: 13px;
+        color: #9ca3af;
+        margin-bottom: 4px;
+        display: block;
+      }
+
+      input,
+      textarea {
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(148, 163, 184, 0.5);
+        background: rgba(15, 23, 42, 0.8);
+        color: #e5e7eb;
+        font-size: 14px;
+        box-sizing: border-box;
+        outline: none;
+        transition: border 0.15s ease, box-shadow 0.15s ease,
+          background 0.15s ease;
+      }
+
+      input::placeholder,
+      textarea::placeholder {
+        color: #6b7280;
+      }
+
+      input:focus,
+      textarea:focus {
+        border-color: #3b82f6;
+        box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.8);
+        background: rgba(15, 23, 42, 1);
+      }
+
+      textarea {
+        min-height: 36px;
+        resize: vertical;
+      }
+
+      .field {
+        flex: 1 1 200px;
+      }
+
+      .btn {
+        padding: 9px 16px;
+        border-radius: 9999px;
+        border: none;
+        background: linear-gradient(135deg, #2563eb, #22c55e);
+        color: #ffffff;
+        font-weight: 600;
+        font-size: 14px;
+        cursor: pointer;
+        transition: background 0.15s ease, transform 0.05s ease,
+          box-shadow 0.05s ease, opacity 0.1s ease;
+        box-shadow: 0 10px 25px rgba(37, 99, 235, 0.4);
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .btn:hover {
+        opacity: 0.95;
+        transform: translateY(-1px);
+        box-shadow: 0 14px 30px rgba(37, 99, 235, 0.55);
+      }
+
+      .btn:active {
+        transform: translateY(0);
+        box-shadow: 0 6px 14px rgba(37, 99, 235, 0.4);
+      }
+
+      .btn-ghost {
+        background: transparent;
+        border: 1px solid rgba(148, 163, 184, 0.6);
+        color: #e5e7eb;
+        box-shadow: none;
+      }
+
+      .btn-ghost:hover {
+        background: rgba(15, 23, 42, 0.9);
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.7);
+      }
+
+      .btn-danger {
+        background: linear-gradient(135deg, #ef4444, #b91c1c);
+        box-shadow: 0 8px 20px rgba(239, 68, 68, 0.55);
+      }
+
+      .btn-danger:hover {
+        box-shadow: 0 12px 26px rgba(239, 68, 68, 0.7);
+      }
+
+      .btn-success {
+        background: linear-gradient(135deg, #22c55e, #16a34a);
+        box-shadow: 0 8px 20px rgba(34, 197, 94, 0.55);
+      }
+
+      .btn-success:hover {
+        box-shadow: 0 12px 26px rgba(34, 197, 94, 0.7);
+      }
+
+      .toolbar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin: 16px 0;
+        gap: 12px;
+      }
+
+      .status {
+        font-size: 13px;
+        color: #9ca3af;
+      }
+
+      .status span {
+        font-weight: 600;
+        color: #e5e7eb;
+      }
+
+      .overview {
+        display: flex;
+        gap: 12px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+      }
+
+      .pill {
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.9);
+        border: 1px solid rgba(148, 163, 184, 0.45);
+        font-size: 12px;
+        color: #d1d5db;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .pill-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+      }
+
+      .pill-dot.active {
+        background: #22c55e;
+      }
+
+      .pill-dot.revoked {
+        background: #ef4444;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 4px;
+        font-size: 14px;
+      }
+
+      th,
+      td {
+        padding: 8px 10px;
+        border-bottom: 1px solid rgba(31, 41, 55, 0.9);
+        text-align: left;
+        vertical-align: top;
+      }
+
+      th {
+        background: rgba(15, 23, 42, 0.95);
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: #9ca3af;
+      }
+
+      tr:nth-child(even) td {
+        background: rgba(15, 23, 42, 0.9);
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 9999px;
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+      }
+
+      .badge.active {
+        background: rgba(34, 197, 94, 0.14);
+        color: #4ade80;
+        border: 1px solid rgba(74, 222, 128, 0.7);
+      }
+
+      .badge.revoked {
+        background: rgba(239, 68, 68, 0.15);
+        color: #fb7185;
+        border: 1px solid rgba(248, 113, 113, 0.7);
+      }
+
+      .actions button {
+        padding: 4px 10px;
+        font-size: 12px;
+        box-shadow: none;
+      }
+
+      .note {
+        white-space: pre-wrap;
+        font-size: 13px;
+        color: #e5e7eb;
+      }
+
+      .small {
+        font-size: 12px;
+        color: #9ca3af;
+      }
+
+      @media (max-width: 640px) {
+        th:nth-child(3),
+        th:nth-child(4),
+        td:nth-child(3),
+        td:nth-child(4) {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="container">
+        <div class="header">
+          <div>
+            <h1>
+              <span class="logo-dot"></span>
+              License Admin
+            </h1>
+            <p class="subtitle">
+              Thêm / thu hồi / kích hoạt lại license theo <code>machine_id</code>
+              và theo dõi trạng thái hoạt động.
+            </p>
+          </div>
+        </div>
+
+        <form id="add-form">
+          <div class="field">
+            <label for="machineId">Machine ID</label>
+            <input
+              id="machineId"
+              name="machineId"
+              placeholder="Nhập machine_id..."
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="note">Ghi chú</label>
+            <textarea
+              id="note"
+              name="note"
+              placeholder="Ví dụ: Tên máy, người dùng, vị trí..."
+            ></textarea>
+          </div>
+          <button type="submit" class="btn">
+            <span>Thêm / Cập nhật</span>
+          </button>
+        </form>
+
+        <div class="toolbar">
+          <div class="status" id="status-text">
+            Đang tải dữ liệu...
+          </div>
+          <div>
+            <button type="button" id="refresh-btn" class="btn btn-ghost">
+              Tải lại
+            </button>
+          </div>
+        </div>
+
+        <div class="overview" id="overview">
+          <div class="pill">
+            <span class="pill-dot active"></span>
+            <span id="count-active">0 active</span>
+          </div>
+          <div class="pill">
+            <span class="pill-dot revoked"></span>
+            <span id="count-revoked">0 revoked</span>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Machine ID</th>
+              <th>Trạng thái</th>
+              <th>Ghi chú</th>
+              <th>Lần check cuối</th>
+              <th>Hành động</th>
+            </tr>
+          </thead>
+          <tbody id="machines-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <script>
+      const machinesBody = document.getElementById("machines-body");
+      const statusText = document.getElementById("status-text");
+      const refreshBtn = document.getElementById("refresh-btn");
+      const addForm = document.getElementById("add-form");
+      const countActiveEl = document.getElementById("count-active");
+      const countRevokedEl = document.getElementById("count-revoked");
+
+      function formatDateTime(value) {
+        if (!value) return "-";
+        const d = new Date(value);
+        if (Number.isNaN(d.getTime())) return value;
+        return (
+          d.toLocaleDateString() + " " + d.toLocaleTimeString([], { hour12: false })
+        );
+      }
+
+      async function loadMachines() {
+        statusText.textContent = "Đang tải dữ liệu...";
+        try {
+          const res = await fetch("/api/admin/machines");
+          if (!res.ok) {
+            throw new Error("HTTP " + res.status);
+          }
+          const data = await res.json();
+
+          machinesBody.innerHTML = "";
+          if (!data.length) {
+            machinesBody.innerHTML =
+              '<tr><td colspan="5" class="small">Chưa có machine nào.</td></tr>';
+          } else {
+            let activeCount = 0;
+            let revokedCount = 0;
+
+            for (const m of data) {
+              if (m.status === "active") activeCount++;
+              if (m.status === "revoked") revokedCount++;
+
+              const tr = document.createElement("tr");
+              tr.innerHTML = `
+                <td><code>${m.machine_id}</code></td>
+                <td>
+                  <span class="badge ${
+                    m.status === "active" ? "active" : "revoked"
+                  }">
+                    ${m.status}
+                  </span>
+                </td>
+                <td class="note">${m.note || ""}</td>
+                <td class="small">
+                  <div>Tạo: ${formatDateTime(m.created_at)}</div>
+                  <div>Check cuối: ${formatDateTime(m.last_check_at)}</div>
+                </td>
+                <td class="actions">
+                  ${
+                    m.status === "active"
+                      ? `<button class="btn btn-danger" data-machine="${m.machine_id}" data-action="revoke">
+                          Thu hồi
+                        </button>`
+                      : `<button class="btn btn-success" data-machine="${m.machine_id}" data-action="activate">
+                          Active lại
+                        </button>`
+                  }
+                </td>
+              `;
+              machinesBody.appendChild(tr);
+            }
+
+            countActiveEl.textContent = `${activeCount} active`;
+            countRevokedEl.textContent = `${revokedCount} revoked`;
+          }
+
+          statusText.innerHTML =
+            "Tổng <span>" + data.length + "</span> machine trong hệ thống.";
+        } catch (err) {
+          console.error(err);
+          statusText.textContent =
+            "Lỗi khi tải dữ liệu. Vui lòng kiểm tra server.";
+        }
+      }
+
+      addForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const formData = new FormData(addForm);
+        const machineId = formData.get("machineId").trim();
+        const note = formData.get("note").trim();
+        if (!machineId) return;
+
+        statusText.textContent = "Đang gửi dữ liệu...";
+        try {
+          const res = await fetch("/api/admin/add-machine", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ machineId, note }),
+          });
+          if (!res.ok) {
+            throw new Error("HTTP " + res.status);
+          }
+          await loadMachines();
+          addForm.reset();
+          statusText.textContent = "Đã lưu máy " + machineId;
+        } catch (err) {
+          console.error(err);
+          statusText.textContent = "Lỗi khi lưu machine. Vui lòng thử lại.";
+        }
+      });
+
+      machinesBody.addEventListener("click", async (e) => {
+        const btn = e.target.closest("button[data-machine]");
+        if (!btn) return;
+        const machineId = btn.getAttribute("data-machine");
+        const action = btn.getAttribute("data-action");
+
+        if (action === "revoke") {
+          if (
+            !confirm("Thu hồi license (chuyển về revoked) của: " + machineId + "?")
+          )
+            return;
+
+          statusText.textContent = "Đang thu hồi license...";
+          try {
+            const res = await fetch("/api/admin/revoke", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ machineId }),
+            });
+            if (!res.ok) {
+              throw new Error("HTTP " + res.status);
+            }
+            await loadMachines();
+            statusText.textContent = "Đã thu hồi license của " + machineId;
+          } catch (err) {
+            console.error(err);
+            statusText.textContent =
+              "Lỗi khi thu hồi license. Vui lòng thử lại.";
+          }
+        } else if (action === "activate") {
+          if (
+            !confirm(
+              "Active lại license (chuyển về active) cho machine: " +
+                machineId +
+                "?"
+            )
+          )
+            return;
+
+          statusText.textContent = "Đang active lại license...";
+          try {
+            const res = await fetch("/api/admin/activate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ machineId }),
+            });
+            if (!res.ok) {
+              throw new Error("HTTP " + res.status);
+            }
+            await loadMachines();
+            statusText.textContent = "Đã active lại license của " + machineId;
+          } catch (err) {
+            console.error(err);
+            statusText.textContent =
+              "Lỗi khi active lại license. Vui lòng thử lại.";
+          }
+        }
+      });
+
+      refreshBtn.addEventListener("click", loadMachines);
+
+      loadMachines();
+    </script>
+  </body>
+</html>
+
