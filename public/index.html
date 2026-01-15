@@ -42,6 +42,12 @@
         margin-bottom: 20px;
       }
 
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
       h1 {
         margin: 0;
         font-size: 22px;
@@ -86,8 +92,7 @@
         display: block;
       }
 
-      input,
-      textarea {
+      input {
         width: 100%;
         padding: 8px 10px;
         border-radius: 8px;
@@ -97,25 +102,16 @@
         font-size: 14px;
         box-sizing: border-box;
         outline: none;
-        transition: border 0.15s ease, box-shadow 0.15s ease,
-          background 0.15s ease;
       }
 
-      input::placeholder,
-      textarea::placeholder {
+      input::placeholder {
         color: #6b7280;
       }
 
-      input:focus,
-      textarea:focus {
+      input:focus {
         border-color: #3b82f6;
         box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.8);
         background: rgba(15, 23, 42, 1);
-      }
-
-      textarea {
-        min-height: 36px;
-        resize: vertical;
       }
 
       .field {
@@ -131,8 +127,6 @@
         font-weight: 600;
         font-size: 14px;
         cursor: pointer;
-        transition: background 0.15s ease, transform 0.05s ease,
-          box-shadow 0.05s ease, opacity 0.1s ease;
         box-shadow: 0 10px 25px rgba(37, 99, 235, 0.4);
         white-space: nowrap;
         display: inline-flex;
@@ -141,14 +135,11 @@
       }
 
       .btn:hover {
-        opacity: 0.95;
-        transform: translateY(-1px);
-        box-shadow: 0 14px 30px rgba(37, 99, 235, 0.55);
+        opacity: 0.9;
       }
 
       .btn:active {
-        transform: translateY(0);
-        box-shadow: 0 6px 14px rgba(37, 99, 235, 0.4);
+        opacity: 0.8;
       }
 
       .btn-ghost {
@@ -160,7 +151,6 @@
 
       .btn-ghost:hover {
         background: rgba(15, 23, 42, 0.9);
-        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.7);
       }
 
       .btn-danger {
@@ -168,17 +158,14 @@
         box-shadow: 0 8px 20px rgba(239, 68, 68, 0.55);
       }
 
-      .btn-danger:hover {
-        box-shadow: 0 12px 26px rgba(239, 68, 68, 0.7);
-      }
-
       .btn-success {
         background: linear-gradient(135deg, #22c55e, #16a34a);
         box-shadow: 0 8px 20px rgba(34, 197, 94, 0.55);
       }
 
-      .btn-success:hover {
-        box-shadow: 0 12px 26px rgba(34, 197, 94, 0.7);
+      .btn-warning {
+        background: linear-gradient(135deg, #f59e0b, #d97706);
+        box-shadow: 0 8px 20px rgba(245, 158, 11, 0.55);
       }
 
       .toolbar {
@@ -187,6 +174,88 @@
         align-items: center;
         margin: 16px 0;
         gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .search-filter {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex-wrap: wrap;
+        margin-bottom: 16px;
+      }
+
+      .search-box {
+        flex: 1;
+        min-width: 200px;
+      }
+
+      .search-box input {
+        width: 100%;
+      }
+
+      .filter-status {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+
+      .filter-status select {
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(148, 163, 184, 0.5);
+        background: rgba(15, 23, 42, 0.8);
+        color: #e5e7eb;
+        font-size: 14px;
+        outline: none;
+        cursor: pointer;
+      }
+
+      .filter-status select:focus {
+        border-color: #3b82f6;
+        box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.8);
+      }
+
+      .pagination {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 8px;
+        margin-top: 20px;
+        flex-wrap: wrap;
+      }
+
+      .pagination-info {
+        color: #9ca3af;
+        font-size: 13px;
+        margin: 0 8px;
+      }
+
+      .pagination button {
+        padding: 6px 12px;
+        border-radius: 6px;
+        border: 1px solid rgba(148, 163, 184, 0.5);
+        background: rgba(15, 23, 42, 0.8);
+        color: #e5e7eb;
+        font-size: 13px;
+        cursor: pointer;
+        min-width: 36px;
+      }
+
+      .pagination button:hover:not(:disabled) {
+        background: rgba(15, 23, 42, 1);
+        border-color: #3b82f6;
+      }
+
+      .pagination button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .pagination button.active {
+        background: linear-gradient(135deg, #2563eb, #22c55e);
+        border-color: transparent;
+        color: #ffffff;
       }
 
       .status {
@@ -282,10 +351,61 @@
         border: 1px solid rgba(248, 113, 113, 0.7);
       }
 
+      .actions {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
       .actions button {
         padding: 4px 10px;
         font-size: 12px;
         box-shadow: none;
+      }
+
+      /* Modal */
+      .modal-overlay {
+        display: none;
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(0, 0, 0, 0.75);
+        z-index: 1000;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .modal-overlay.active {
+        display: flex;
+      }
+
+      .modal {
+        background: rgba(15, 23, 42, 0.98);
+        border-radius: 16px;
+        padding: 24px;
+        max-width: 500px;
+        width: 90%;
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+      }
+
+      .modal h2 {
+        margin: 0 0 16px;
+        font-size: 18px;
+        color: #e5e7eb;
+      }
+
+      .modal .field {
+        margin-bottom: 16px;
+      }
+
+      .modal-actions {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        margin-top: 20px;
       }
 
       .note {
@@ -319,9 +439,15 @@
               License Admin
             </h1>
             <p class="subtitle">
-              Thêm / thu hồi / kích hoạt lại license theo <code>machine_id</code>
+              Thêm / thu hồi / kích hoạt lại license theo
+              <code>machine_id</code>
               và theo dõi trạng thái hoạt động.
             </p>
+          </div>
+          <div class="header-actions">
+            <button type="button" id="logout-btn" class="btn btn-ghost">
+              Đăng xuất
+            </button>
           </div>
         </div>
 
@@ -337,11 +463,12 @@
           </div>
           <div class="field">
             <label for="note">Ghi chú</label>
-            <textarea
+            <input
               id="note"
               name="note"
+              type="text"
               placeholder="Ví dụ: Tên máy, người dùng, vị trí..."
-            ></textarea>
+            />
           </div>
           <button type="submit" class="btn">
             <span>Thêm / Cập nhật</span>
@@ -349,9 +476,7 @@
         </form>
 
         <div class="toolbar">
-          <div class="status" id="status-text">
-            Đang tải dữ liệu...
-          </div>
+          <div class="status" id="status-text">Đang tải dữ liệu...</div>
           <div>
             <button type="button" id="refresh-btn" class="btn btn-ghost">
               Tải lại
@@ -370,6 +495,26 @@
           </div>
         </div>
 
+        <div class="search-filter">
+          <div class="search-box">
+            <input
+              type="text"
+              id="search-input"
+              placeholder="Tìm kiếm theo Machine ID hoặc Ghi chú..."
+            />
+          </div>
+          <div class="filter-status">
+            <label for="status-filter" style="color: #9ca3af; font-size: 13px">
+              Trạng thái:
+            </label>
+            <select id="status-filter">
+              <option value="all">Tất cả</option>
+              <option value="active">Active</option>
+              <option value="revoked">Revoked</option>
+            </select>
+          </div>
+        </div>
+
         <table>
           <thead>
             <tr>
@@ -382,83 +527,337 @@
           </thead>
           <tbody id="machines-body"></tbody>
         </table>
+
+        <div class="pagination" id="pagination"></div>
+      </div>
+    </div>
+
+    <!-- Modal Edit -->
+    <div class="modal-overlay" id="edit-modal">
+      <div class="modal">
+        <h2>Sửa Machine</h2>
+        <form id="edit-form">
+          <input type="hidden" id="edit-machine-id" />
+          <div class="field">
+            <label for="edit-machine-id-display">Machine ID</label>
+            <input
+              id="edit-machine-id-display"
+              type="text"
+              readonly
+              style="background: rgba(15, 23, 42, 0.6); cursor: not-allowed"
+            />
+          </div>
+          <div class="field">
+            <label for="edit-note">Ghi chú</label>
+            <input
+              id="edit-note"
+              name="note"
+              type="text"
+              placeholder="Nhập ghi chú..."
+            />
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" id="cancel-edit-btn">
+              Hủy
+            </button>
+            <button type="submit" class="btn btn-warning">Lưu thay đổi</button>
+          </div>
+        </form>
       </div>
     </div>
 
     <script>
+      // ================== AUTHENTICATION ==================
+      const adminToken = localStorage.getItem("admin_token");
+
+      if (!adminToken) {
+        window.location.href = "/login.html";
+      }
+
+      // Helper function để thêm token vào headers
+      function getAuthHeaders() {
+        return {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminToken}`,
+        };
+      }
+
+      // Check token khi load trang
+      fetch("/api/admin/machines", {
+        headers: getAuthHeaders(),
+      })
+        .then((res) => {
+          if (!res.ok) {
+            localStorage.removeItem("admin_token");
+            window.location.href = "/login.html";
+          }
+        })
+        .catch(() => {
+          localStorage.removeItem("admin_token");
+          window.location.href = "/login.html";
+        });
+
+      // Logout
+      const logoutBtn = document.getElementById("logout-btn");
+      if (logoutBtn) {
+        logoutBtn.addEventListener("click", () => {
+          if (confirm("Bạn có chắc chắn muốn đăng xuất?")) {
+            localStorage.removeItem("admin_token");
+            window.location.href = "/login.html";
+          }
+        });
+      }
+
       const machinesBody = document.getElementById("machines-body");
       const statusText = document.getElementById("status-text");
       const refreshBtn = document.getElementById("refresh-btn");
       const addForm = document.getElementById("add-form");
       const countActiveEl = document.getElementById("count-active");
       const countRevokedEl = document.getElementById("count-revoked");
+      const searchInput = document.getElementById("search-input");
+      const statusFilter = document.getElementById("status-filter");
+      const paginationEl = document.getElementById("pagination");
+
+      // State cho filter và pagination
+      let allMachines = [];
+      let filteredMachines = [];
+      let currentPage = 1;
+      const itemsPerPage = 10;
 
       function formatDateTime(value) {
         if (!value) return "-";
         const d = new Date(value);
         if (Number.isNaN(d.getTime())) return value;
         return (
-          d.toLocaleDateString() + " " + d.toLocaleTimeString([], { hour12: false })
+          d.toLocaleDateString() +
+          " " +
+          d.toLocaleTimeString([], { hour12: false })
         );
+      }
+
+      // Filter machines dựa trên search và status
+      function filterMachines() {
+        const searchTerm = searchInput.value.toLowerCase().trim();
+        const statusFilterValue = statusFilter.value;
+
+        filteredMachines = allMachines.filter((m) => {
+          // Filter theo status
+          if (statusFilterValue !== "all" && m.status !== statusFilterValue) {
+            return false;
+          }
+
+          // Filter theo search term
+          if (searchTerm) {
+            const machineId = m.machine_id.toLowerCase();
+            const note = (m.note || "").toLowerCase();
+            return machineId.includes(searchTerm) || note.includes(searchTerm);
+          }
+
+          return true;
+        });
+
+        currentPage = 1; // Reset về trang đầu khi filter
+        renderTable();
+        renderPagination();
+        updateStats();
+      }
+
+      // Render bảng với pagination
+      function renderTable() {
+        machinesBody.innerHTML = "";
+
+        const startIndex = (currentPage - 1) * itemsPerPage;
+        const endIndex = startIndex + itemsPerPage;
+        const pageData = filteredMachines.slice(startIndex, endIndex);
+
+        if (!pageData.length) {
+          machinesBody.innerHTML =
+            '<tr><td colspan="5" class="small">Không tìm thấy machine nào.</td></tr>';
+          return;
+        }
+
+        for (const m of pageData) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td><code>${m.machine_id}</code></td>
+            <td>
+              <span class="badge ${
+                m.status === "active" ? "active" : "revoked"
+              }">
+                ${m.status}
+              </span>
+            </td>
+            <td class="note">${m.note || ""}</td>
+            <td class="small">
+              <div>Tạo: ${formatDateTime(m.created_at)}</div>
+              <div>Check cuối: ${formatDateTime(m.last_check_at)}</div>
+            </td>
+            <td class="actions">
+              <button class="btn btn-warning" data-machine="${
+                m.machine_id
+              }" data-action="edit">
+                Sửa
+              </button>
+              ${
+                m.status === "active"
+                  ? `<button class="btn btn-danger" data-machine="${m.machine_id}" data-action="revoke">
+                      Thu hồi
+                    </button>`
+                  : `<button class="btn btn-success" data-machine="${m.machine_id}" data-action="activate">
+                      Active lại
+                    </button>`
+              }
+              <button class="btn btn-danger" data-machine="${
+                m.machine_id
+              }" data-action="delete">
+                Xóa
+              </button>
+            </td>
+          `;
+          machinesBody.appendChild(tr);
+        }
+      }
+
+      // Render pagination
+      function renderPagination() {
+        paginationEl.innerHTML = "";
+
+        const totalPages = Math.ceil(filteredMachines.length / itemsPerPage);
+
+        if (totalPages <= 1) {
+          return;
+        }
+
+        // Nút Previous
+        const prevBtn = document.createElement("button");
+        prevBtn.textContent = "‹";
+        prevBtn.disabled = currentPage === 1;
+        prevBtn.addEventListener("click", () => {
+          if (currentPage > 1) {
+            currentPage--;
+            renderTable();
+            renderPagination();
+          }
+        });
+        paginationEl.appendChild(prevBtn);
+
+        // Số trang
+        const maxVisiblePages = 5;
+        let startPage = Math.max(
+          1,
+          currentPage - Math.floor(maxVisiblePages / 2)
+        );
+        let endPage = Math.min(totalPages, startPage + maxVisiblePages - 1);
+
+        if (endPage - startPage < maxVisiblePages - 1) {
+          startPage = Math.max(1, endPage - maxVisiblePages + 1);
+        }
+
+        if (startPage > 1) {
+          const firstBtn = document.createElement("button");
+          firstBtn.textContent = "1";
+          firstBtn.addEventListener("click", () => {
+            currentPage = 1;
+            renderTable();
+            renderPagination();
+          });
+          paginationEl.appendChild(firstBtn);
+
+          if (startPage > 2) {
+            const ellipsis = document.createElement("span");
+            ellipsis.textContent = "...";
+            ellipsis.className = "pagination-info";
+            paginationEl.appendChild(ellipsis);
+          }
+        }
+
+        for (let i = startPage; i <= endPage; i++) {
+          const pageBtn = document.createElement("button");
+          pageBtn.textContent = i;
+          pageBtn.className = i === currentPage ? "active" : "";
+          pageBtn.addEventListener("click", () => {
+            currentPage = i;
+            renderTable();
+            renderPagination();
+          });
+          paginationEl.appendChild(pageBtn);
+        }
+
+        if (endPage < totalPages) {
+          if (endPage < totalPages - 1) {
+            const ellipsis = document.createElement("span");
+            ellipsis.textContent = "...";
+            ellipsis.className = "pagination-info";
+            paginationEl.appendChild(ellipsis);
+          }
+
+          const lastBtn = document.createElement("button");
+          lastBtn.textContent = totalPages;
+          lastBtn.addEventListener("click", () => {
+            currentPage = totalPages;
+            renderTable();
+            renderPagination();
+          });
+          paginationEl.appendChild(lastBtn);
+        }
+
+        // Nút Next
+        const nextBtn = document.createElement("button");
+        nextBtn.textContent = "›";
+        nextBtn.disabled = currentPage === totalPages;
+        nextBtn.addEventListener("click", () => {
+          if (currentPage < totalPages) {
+            currentPage++;
+            renderTable();
+            renderPagination();
+          }
+        });
+        paginationEl.appendChild(nextBtn);
+
+        // Thông tin pagination
+        const info = document.createElement("span");
+        info.className = "pagination-info";
+        const startIndex = (currentPage - 1) * itemsPerPage + 1;
+        const endIndex = Math.min(
+          currentPage * itemsPerPage,
+          filteredMachines.length
+        );
+        info.textContent = `${startIndex}-${endIndex} / ${filteredMachines.length}`;
+        paginationEl.appendChild(info);
+      }
+
+      // Cập nhật stats
+      function updateStats() {
+        let activeCount = 0;
+        let revokedCount = 0;
+
+        for (const m of allMachines) {
+          if (m.status === "active") activeCount++;
+          if (m.status === "revoked") revokedCount++;
+        }
+
+        countActiveEl.textContent = `${activeCount} active`;
+        countRevokedEl.textContent = `${revokedCount} revoked`;
       }
 
       async function loadMachines() {
         statusText.textContent = "Đang tải dữ liệu...";
         try {
-          const res = await fetch("/api/admin/machines");
+          const res = await fetch("/api/admin/machines", {
+            headers: getAuthHeaders(),
+          });
           if (!res.ok) {
+            if (res.status === 401) {
+              localStorage.removeItem("admin_token");
+              window.location.href = "/login.html";
+              return;
+            }
             throw new Error("HTTP " + res.status);
           }
-          const data = await res.json();
+          allMachines = await res.json();
 
-          machinesBody.innerHTML = "";
-          if (!data.length) {
-            machinesBody.innerHTML =
-              '<tr><td colspan="5" class="small">Chưa có machine nào.</td></tr>';
-          } else {
-            let activeCount = 0;
-            let revokedCount = 0;
-
-            for (const m of data) {
-              if (m.status === "active") activeCount++;
-              if (m.status === "revoked") revokedCount++;
-
-              const tr = document.createElement("tr");
-              tr.innerHTML = `
-                <td><code>${m.machine_id}</code></td>
-                <td>
-                  <span class="badge ${
-                    m.status === "active" ? "active" : "revoked"
-                  }">
-                    ${m.status}
-                  </span>
-                </td>
-                <td class="note">${m.note || ""}</td>
-                <td class="small">
-                  <div>Tạo: ${formatDateTime(m.created_at)}</div>
-                  <div>Check cuối: ${formatDateTime(m.last_check_at)}</div>
-                </td>
-                <td class="actions">
-                  ${
-                    m.status === "active"
-                      ? `<button class="btn btn-danger" data-machine="${m.machine_id}" data-action="revoke">
-                          Thu hồi
-                        </button>`
-                      : `<button class="btn btn-success" data-machine="${m.machine_id}" data-action="activate">
-                          Active lại
-                        </button>`
-                  }
-                </td>
-              `;
-              machinesBody.appendChild(tr);
-            }
-
-            countActiveEl.textContent = `${activeCount} active`;
-            countRevokedEl.textContent = `${revokedCount} revoked`;
-          }
-
-          statusText.innerHTML =
-            "Tổng <span>" + data.length + "</span> machine trong hệ thống.";
+          filterMachines();
+          statusText.innerHTML = `Tổng <span>${allMachines.length}</span> machine trong hệ thống.`;
         } catch (err) {
           console.error(err);
           statusText.textContent =
@@ -477,7 +876,7 @@
         try {
           const res = await fetch("/api/admin/add-machine", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: getAuthHeaders(),
             body: JSON.stringify({ machineId, note }),
           });
           if (!res.ok) {
@@ -492,15 +891,110 @@
         }
       });
 
+      // Modal Edit
+      const editModal = document.getElementById("edit-modal");
+      const editForm = document.getElementById("edit-form");
+      const editMachineIdInput = document.getElementById("edit-machine-id");
+      const editMachineIdDisplay = document.getElementById(
+        "edit-machine-id-display"
+      );
+      const editNoteInput = document.getElementById("edit-note");
+      const cancelEditBtn = document.getElementById("cancel-edit-btn");
+
+      function openEditModal(machineId, note) {
+        editMachineIdInput.value = machineId;
+        editMachineIdDisplay.value = machineId;
+        editNoteInput.value = note || "";
+        editModal.classList.add("active");
+      }
+
+      function closeEditModal() {
+        editModal.classList.remove("active");
+        editForm.reset();
+      }
+
+      cancelEditBtn.addEventListener("click", closeEditModal);
+      editModal.addEventListener("click", (e) => {
+        if (e.target === editModal) {
+          closeEditModal();
+        }
+      });
+
+      editForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const machineId = editMachineIdInput.value;
+        const note = editNoteInput.value.trim();
+
+        statusText.textContent = "Đang cập nhật...";
+        try {
+          const res = await fetch("/api/admin/update-machine", {
+            method: "PUT",
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ machineId, note }),
+          });
+          if (!res.ok) {
+            const error = await res.json();
+            throw new Error(error.message || "HTTP " + res.status);
+          }
+          await loadMachines();
+          closeEditModal();
+          statusText.textContent = "Đã cập nhật machine " + machineId;
+        } catch (err) {
+          console.error(err);
+          statusText.textContent = "Lỗi khi cập nhật. Vui lòng thử lại.";
+        }
+      });
+
       machinesBody.addEventListener("click", async (e) => {
         const btn = e.target.closest("button[data-machine]");
         if (!btn) return;
         const machineId = btn.getAttribute("data-machine");
         const action = btn.getAttribute("data-action");
 
+        if (action === "edit") {
+          // Tìm machine trong danh sách để lấy note
+          const row = btn.closest("tr");
+          const noteCell = row.querySelector(".note");
+          const note = noteCell ? noteCell.textContent.trim() : "";
+          openEditModal(machineId, note);
+          return;
+        }
+
+        if (action === "delete") {
+          if (
+            !confirm(
+              "Bạn có chắc chắn muốn XÓA vĩnh viễn machine: " +
+                machineId +
+                "?\n\nHành động này không thể hoàn tác!"
+            )
+          )
+            return;
+
+          statusText.textContent = "Đang xóa machine...";
+          try {
+            const res = await fetch("/api/admin/delete-machine", {
+              method: "DELETE",
+              headers: getAuthHeaders(),
+              body: JSON.stringify({ machineId }),
+            });
+            if (!res.ok) {
+              const error = await res.json();
+              throw new Error(error.message || "HTTP " + res.status);
+            }
+            await loadMachines();
+            statusText.textContent = "Đã xóa machine " + machineId;
+          } catch (err) {
+            console.error(err);
+            statusText.textContent = "Lỗi khi xóa machine. Vui lòng thử lại.";
+          }
+          return;
+        }
+
         if (action === "revoke") {
           if (
-            !confirm("Thu hồi license (chuyển về revoked) của: " + machineId + "?")
+            !confirm(
+              "Thu hồi license (chuyển về revoked) của: " + machineId + "?"
+            )
           )
             return;
 
@@ -508,7 +1002,7 @@
           try {
             const res = await fetch("/api/admin/revoke", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: getAuthHeaders(),
               body: JSON.stringify({ machineId }),
             });
             if (!res.ok) {
@@ -535,7 +1029,7 @@
           try {
             const res = await fetch("/api/admin/activate", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: getAuthHeaders(),
               body: JSON.stringify({ machineId }),
             });
             if (!res.ok) {
@@ -551,10 +1045,12 @@
         }
       });
 
+      // Event listeners
       refreshBtn.addEventListener("click", loadMachines);
+      searchInput.addEventListener("input", filterMachines);
+      statusFilter.addEventListener("change", filterMachines);
 
       loadMachines();
     </script>
   </body>
 </html>
-

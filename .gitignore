@@ -1,3 +1,6 @@
 node_modules
 licenses.db
 public/uploads
+.env
+data/
+*.tar
