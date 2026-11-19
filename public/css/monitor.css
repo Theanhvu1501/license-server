@@ -119,3 +119,8 @@
 @media (prefers-reduced-motion: reduce) {
   .stp.active .node, .stp.active::after, .stp.wait .node, .mon-card.live::before, .dot.run, .pulse-dot, .stp.active .node .ico { animation: none !important; }
 }
+
+/* Thanh tiến độ không xác định (tác vụ không biết tổng số): chạy qua lại, không bịa phần trăm */
+.progress.indet i { width: 35%; animation: indet 1.4s ease-in-out infinite; }
+@keyframes indet { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .progress.indet i { animation: none; width: 100%; opacity: .5; margin-left: 0; } }

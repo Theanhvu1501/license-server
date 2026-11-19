@@ -72,6 +72,22 @@
     return `Đang ${step.toLowerCase()}`;
   }
 
+  // ---- Tác vụ chạy tay (render, tải, đổi thumbnail, lên lịch...) ----
+  const OUTCOME = {
+    running: { label: "Đang chạy", cls: "", ico: "activity" },
+    ok: { label: "Hoàn tất", cls: "ok", ico: "checkCircle" },
+    partial: { label: "Một phần lỗi", cls: "warn", ico: "alert" },
+    error: { label: "Lỗi", cls: "err", ico: "alert" },
+    skipped: { label: "Đã dừng", cls: "", ico: "x" },
+    interrupted: { label: "Gián đoạn", cls: "warn", ico: "alert" },
+  };
+  const taskProgress = (t) => (t.total ? `${t.done || 0}/${t.total} kênh` : "");
+  // Tác vụ có tổng số kênh thì vẽ thanh tiến độ thật; không có thì thanh chạy không xác định (không bịa phần trăm)
+  function taskBar(t) {
+    if (t.total) return `<div class="progress" style="margin:8px 0 0"><i style="width:${Math.min(100, Math.round(((t.done || 0) / t.total) * 100))}%"></i></div>`;
+    return `<div class="progress indet" style="margin:8px 0 0"><i></i></div>`;
+  }
+
   // Giây đã trôi qua từ lúc server tính + thời gian đã chờ từ lúc tải dữ liệu -> đồng hồ chạy mượt giữa hai lần làm mới
   const elapsed = (sec, loadedAt) => (sec ?? 0) + Math.floor((Date.now() - loadedAt) / 1000);
 
@@ -105,22 +121,29 @@
       }
 
       function machineCard(m) {
-        const live = m.live_count > 0;
+        const tasks = m.online ? m.tasks || [] : [];
+        const live = m.live_count > 0 || tasks.length > 0;
         const cls = !m.online ? "off" : m.alerts.error ? "bad" : m.alerts.warning ? "warn" : "ok";
         const pct = m.today_target ? Math.min(100, Math.round((m.today_done / m.today_target) * 100)) : 0;
         const stateTxt = !m.has_token ? "Chưa kết nối app"
           : !m.online ? (m.connected_before ? `Offline · thấy lần cuối ${timeAgo(m.last_seen_at)}` : "Chưa từng kết nối")
-          : live ? `<span class="live-text">Đang xử lý ${m.live_count} video</span>`
+          : m.live_count > 0 ? `<span class="live-text">Đang xử lý ${m.live_count} video${tasks.length ? ` · ${m.tasks_count} tác vụ thủ công` : ""}</span>`
+          : tasks.length ? `<span class="live-text">Đang chạy ${m.tasks_count} tác vụ thủ công</span>`
           : m.running ? "Đang chạy" : m.watching ? "Đang theo dõi Sheet, chưa có việc" : "Đang rảnh";
-        const now = (m.online && m.current.length)
-          ? m.current.map((c) => {
+        const taskHtml = tasks.map((t) => `<div class="now-item">
+            <div class="now-top"><span class="now-ch">${esc(t.label)}</span><span class="now-title">${esc(t.channel ? "kênh: " + t.channel : "thủ công")}</span></div>
+            ${taskBar(t)}
+            <div class="now-label"><b>Đang chạy${taskProgress(t) ? " · " + esc(taskProgress(t)) : ""}</b><span class="num" data-since="${t.run_sec ?? 0}">${fmtDur(elapsed(t.run_sec, st.loadedAt))}</span></div></div>`).join("")
+          + (m.tasks_count > tasks.length ? `<div class="stat-sub" style="text-align:center">+${m.tasks_count - tasks.length} tác vụ khác</div>` : "");
+        const now = (m.online && (m.current.length || tasks.length))
+          ? taskHtml + m.current.map((c) => {
               const a = { stage: c.stage, state: c.state, upload: c.upload };
               return `<div class="now-item ${c.state === "error" ? "err" : c.state === "waiting" ? "wait" : ""}">
                 <div class="now-top"><span class="now-ch">${esc(c.channel)}</span><span class="now-title">${esc(c.title || "")}</span></div>
                 ${stepsHtml(a, { compact: true })}
                 <div class="now-label"><b>${esc(describe(a))}</b><span class="num" data-since="${c.stage_sec ?? 0}">${fmtDur(elapsed(c.stage_sec, st.loadedAt))}</span></div></div>`;
             }).join("") + (m.live_count > m.current.length ? `<div class="stat-sub" style="text-align:center">+${m.live_count - m.current.length} video khác</div>` : "")
-          : `<div class="now-idle">${m.online ? "Chưa có video nào đang xử lý" : "Máy không kết nối"}</div>`;
+          : `<div class="now-idle">${m.online ? "Chưa có video hay tác vụ nào đang chạy" : "Máy không kết nối"}</div>`;
 
         return `<div class="card mon-card ${cls} ${live ? "live" : ""}" data-machine="${esc(m.machine_id)}" role="button" tabindex="0" aria-label="Xem chi tiết máy ${esc(m.note || m.machine_id)}">
           <div class="mon-card-top"><span class="dot ${m.online ? (live ? "run" : "on") : ""}"></span><span class="name">${esc(m.note || m.machine_id)}</span>
@@ -154,7 +177,7 @@
         if (!m) return `<button class="btn btn-secondary back" data-back>${icon("arrowLeft")}Danh sách máy</button><div class="card"><div class="empty">${icon("machine")}<strong>Không tìm thấy máy</strong>Máy có thể đã bị xóa hoặc bạn không còn quyền xem.</div></div>`;
         const d = st.detail;
         const alerts = d.alerts || [];
-        const live = (d.activity || []).filter((a) => a.live).length;
+        const live = (d.activity || []).filter((a) => a.live).length + (d.tasks || []).filter((t) => t.live).length;
         const head = `<button class="btn btn-secondary back" data-back>${icon("arrowLeft")}Danh sách máy</button>
           <div class="card det-head">
             <span class="dot ${m.online ? (m.live_count ? "run" : "on") : ""}"></span>
@@ -188,12 +211,29 @@
           <div class="proc-foot"><span class="msg"><b>${esc(label)}</b>${a.detail && a.state !== "active" ? ` — ${esc(a.detail)}` : ""}</span><span class="time" data-live="${a.live ? 1 : 0}" ${a.live ? `data-stage="${a.stage_sec ?? 0}" data-total="${a.total_sec ?? 0}"` : ""}>${esc(time)}</span></div></div>`;
       }
 
+      function taskCard(t) {
+        const o = OUTCOME[t.live ? "running" : t.outcome === "running" ? "interrupted" : t.outcome] || OUTCOME.error;
+        const dur = t.ended_at ? Math.max(0, Math.round((Date.parse(t.ended_at) - Date.parse(t.started_at)) / 1000)) : null;
+        const stale = t.outcome === "running" && !t.live;
+        return `<div class="proc ${t.live ? "live" : t.outcome === "error" ? "err" : ""}">
+          <div class="proc-top"><span class="ch">${esc(t.label)}</span><span class="ti">${esc(t.channel && t.live ? "kênh: " + t.channel : "")}</span>
+            <span class="chip ${o.cls}">${icon(o.ico)}${esc(stale ? "Không còn cập nhật" : o.label)}</span></div>
+          ${t.live ? taskBar(t) : ""}
+          <div class="proc-foot"><span class="msg"><b>${esc(t.live ? "Đang chạy" + (taskProgress(t) ? " · " + taskProgress(t) : "") : t.summary || o.label)}</b></span>
+            <span class="time" data-live="0">${t.live ? `<span data-since="${t.run_sec ?? 0}">${fmtDur(elapsed(t.run_sec, st.loadedAt))}</span>` : esc(`${timeAgo(t.ended_at || t.started_at)}${dur !== null ? " · mất " + fmtDur(dur) : ""}`)}</span></div></div>`;
+      }
+
       function tabProgress() {
         const list = st.detail.activity || [];
         const live = list.filter((a) => a.live);
         const rest = list.filter((a) => !a.live);
-        if (!list.length) return empty("activity", "Chưa có tiến trình nào", "Khi máy bắt đầu tải/render/upload video, từng bước sẽ hiện ở đây theo thời gian thực.");
-        return `${live.length ? `<div class="card" style="margin-bottom:var(--space-lg)"><div class="section-title"><span class="pulse-dot"></span>Đang chạy (${live.length})</div><div class="proc-list">${live.map(procCard).join("")}</div></div>`
+        const tk = st.detail.tasks || [];
+        const tLive = tk.filter((t) => t.live), tDone = tk.filter((t) => !t.live);
+        const taskBlock = (tLive.length ? `<div class="card" style="margin-bottom:var(--space-lg)"><div class="section-title"><span class="pulse-dot"></span>Tác vụ thủ công đang chạy (${tLive.length})</div><div class="proc-list">${tLive.map(taskCard).join("")}</div></div>` : "")
+          + (tDone.length ? `<div class="card" style="margin-bottom:var(--space-lg)"><div class="section-title">Tác vụ thủ công gần đây</div><div class="proc-list">${tDone.slice(0, 8).map(taskCard).join("")}</div></div>` : "");
+        if (!list.length && !tk.length) return empty("activity", "Chưa có tiến trình nào", "Khi máy chạy theo Sheet hoặc bạn chạy tác vụ thủ công (render, đổi thumbnail, lên lịch...), tiến trình sẽ hiện ở đây.");
+        if (!list.length) return taskBlock;
+        return taskBlock + `${live.length ? `<div class="card" style="margin-bottom:var(--space-lg)"><div class="section-title"><span class="pulse-dot"></span>Đang chạy (${live.length})</div><div class="proc-list">${live.map(procCard).join("")}</div></div>`
           : `<div class="card" style="margin-bottom:var(--space-lg)"><div class="empty small">${icon("clock")}<strong>Hiện không có video nào đang chạy</strong>Các lượt gần đây ở bên dưới.</div></div>`}
           ${rest.length ? `<div class="card"><div class="section-title">Gần đây</div><div class="proc-list">${rest.map(procCard).join("")}</div></div>` : ""}`;
       }
@@ -269,12 +309,12 @@
           onAlertCount?.(overview.totals.alerts_error + overview.totals.alerts_warning);
           if (st.view === "detail") {
             const id = st.machineId, m = q({ machineId: id });
-            const [channels, alerts, events, proxies, activity] = await Promise.all([
+            const [channels, alerts, events, proxies, activity, tasks] = await Promise.all([
               api("/api/monitor/channels" + m), api("/api/monitor/alerts" + m),
               api("/api/monitor/events" + q({ machineId: id, level: st.level, limit: 50 })),
-              api("/api/monitor/proxies" + m), api("/api/monitor/activity" + m),
+              api("/api/monitor/proxies" + m), api("/api/monitor/activity" + m), api("/api/monitor/tasks" + m),
             ]);
-            if (st.view === "detail" && st.machineId === id) st.detail = { channels, alerts, events, proxies, activity };
+            if (st.view === "detail" && st.machineId === id) st.detail = { channels, alerts, events, proxies, activity, tasks };
           }
           st.loadedAt = Date.now();
           render();

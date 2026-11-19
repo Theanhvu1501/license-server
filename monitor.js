@@ -22,6 +22,10 @@ const LEVELS = new Set(["success", "error", "warning", "info"]);
 const NOTIF_LEVELS = ["error", "warning", "success"]; // info (vd "xong một lượt") không đáng làm phiền
 const STAGES = ["download", "render", "upload", "thumb", "schedule", "done"];
 const STATES = new Set(["active", "waiting", "done", "error"]);
+const TASK_OUTCOMES = new Set(["ok", "partial", "error", "skipped"]);
+const TASK_KEEP_DAYS = 3;
+const TASK_KEEP_PER_MACHINE = 100;
+const TASK_GRACE_MS = 45_000; // task đang chạy mà heartbeat không còn liệt kê: chờ chừng này rồi mới coi là gián đoạn (tránh chạy đua với tin start)
 
 // ---------- ép kiểu dữ liệu từ app ----------
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
@@ -116,6 +120,14 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
       PRIMARY KEY (machine_id, channel, key),
       FOREIGN KEY (machine_id) REFERENCES machines(machine_id) ON DELETE CASCADE)`);
     await run("CREATE INDEX IF NOT EXISTS idx_activity_machine ON activity(machine_id, updated_at DESC)");
+
+    // Tác vụ chạy tay (render, tải, đổi thumbnail, lên lịch...): theo CẢ LƯỢT / theo kênh, không theo từng video.
+    await run(`CREATE TABLE IF NOT EXISTS machine_tasks (
+      machine_id TEXT NOT NULL, task_id TEXT NOT NULL, key TEXT, label TEXT, started_at TEXT NOT NULL, ended_at TEXT,
+      done INTEGER, total INTEGER, channel TEXT, outcome TEXT NOT NULL DEFAULT 'running', summary TEXT, updated_at TEXT NOT NULL,
+      PRIMARY KEY (machine_id, task_id),
+      FOREIGN KEY (machine_id) REFERENCES machines(machine_id) ON DELETE CASCADE)`);
+    await run("CREATE INDEX IF NOT EXISTS idx_tasks_machine ON machine_tasks(machine_id, started_at DESC)");
   }
 
   async function pruneEvents() {
@@ -125,6 +137,11 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
       await run("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE machine_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?)", [machine_id, EVENT_KEEP_PER_MACHINE]);
     }
     await run("DELETE FROM channel_history WHERE at < ?", [new Date(Date.now() - HISTORY_KEEP_DAYS * 86400000).toISOString()]);
+    await run("DELETE FROM machine_tasks WHERE outcome != 'running' AND updated_at < ?", [new Date(Date.now() - TASK_KEEP_DAYS * 86400000).toISOString()]);
+    const manyT = await all("SELECT machine_id FROM machine_tasks GROUP BY machine_id HAVING COUNT(*) > ?", [TASK_KEEP_PER_MACHINE]);
+    for (const { machine_id } of manyT) {
+      await run("DELETE FROM machine_tasks WHERE rowid IN (SELECT rowid FROM machine_tasks WHERE machine_id = ? ORDER BY started_at DESC LIMIT -1 OFFSET ?)", [machine_id, TASK_KEEP_PER_MACHINE]);
+    }
     await run("DELETE FROM activity WHERE updated_at < ?", [new Date(Date.now() - ACTIVITY_KEEP_DAYS * 86400000).toISOString()]);
     const many = await all("SELECT machine_id FROM activity GROUP BY machine_id HAVING COUNT(*) > ?", [ACTIVITY_KEEP_PER_MACHINE]);
     for (const { machine_id } of many) {
@@ -252,13 +269,56 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
     );
   }
 
+  // Một tin "task" từ app. Mọi trường đều không tin cậy: ép kiểu, cắt độ dài.
+  async function applyTask(machineId, msg) {
+    const id = str(msg.id, 80).trim();
+    if (!id) return;
+    const ts = nowIso();
+    const total = int(msg.total), done = int(msg.done);
+    if (msg.phase === "start") {
+      const started = isoOrNull(msg.startedAt);
+      const ok = started && Date.parse(started) > Date.now() - 7 * 86400000 && Date.parse(started) < Date.now() + 5 * 60000;
+      await run(
+        `INSERT INTO machine_tasks (machine_id, task_id, key, label, started_at, done, total, outcome, updated_at) VALUES (?,?,?,?,?,0,?,'running',?)
+         ON CONFLICT(machine_id, task_id) DO UPDATE SET label = excluded.label, total = excluded.total, updated_at = excluded.updated_at`,
+        [machineId, id, str(msg.key, 60), str(msg.label, 60) || str(msg.key, 60), ok ? started : ts, total, ts]);
+    } else if (msg.phase === "progress") {
+      await run("UPDATE machine_tasks SET done = COALESCE(?, done), total = COALESCE(?, total), channel = ?, updated_at = ? WHERE machine_id = ? AND task_id = ? AND outcome = 'running'",
+        [done, total, str(msg.channel, 120) || null, ts, machineId, id]);
+    } else if (msg.phase === "end") {
+      const outcome = TASK_OUTCOMES.has(msg.outcome) ? msg.outcome : "error";
+      const counts = msg.counts && typeof msg.counts === "object" ? msg.counts : null;
+      await run(
+        `UPDATE machine_tasks SET outcome = ?, summary = ?, ended_at = ?, updated_at = ?, done = COALESCE(?, done), total = COALESCE(?, total)
+         WHERE machine_id = ? AND task_id = ?`,
+        [outcome, str(msg.summary, 300), ts, ts, counts ? int(counts.ok) : null, counts ? int(counts.total) : null, machineId, id]);
+    }
+  }
+
+  // Heartbeat liệt kê các task app còn đang chạy: cái nào server nghĩ đang chạy mà app không còn kể thì coi là gián đoạn
+  // (app bị tắt/treo giữa chừng, hoặc tin "end" bị mất). Chỉ làm khi app có gửi danh sách (bản app cũ không gửi thì bỏ qua).
+  async function reconcileTasks(machineId, list) {
+    if (!Array.isArray(list)) return;
+    const live = new Set(list.map((t) => str(t?.id, 80)).filter(Boolean));
+    const running = await all("SELECT task_id, updated_at FROM machine_tasks WHERE machine_id = ? AND outcome = 'running'", [machineId]);
+    const cutoff = Date.now() - TASK_GRACE_MS;
+    for (const t of running) {
+      if (live.has(t.task_id)) { await run("UPDATE machine_tasks SET updated_at = ? WHERE machine_id = ? AND task_id = ?", [nowIso(), machineId, t.task_id]); continue; }
+      if (Date.parse(t.updated_at) < cutoff) {
+        await run("UPDATE machine_tasks SET outcome = 'interrupted', summary = 'Bị gián đoạn giữa chừng', ended_at = ?, updated_at = ? WHERE machine_id = ? AND task_id = ?", [nowIso(), nowIso(), machineId, t.task_id]);
+      }
+    }
+  }
+
   async function handleMessage(machineId, msg) {
     switch (msg.type) {
       case "status": {
         const s = msg.state && typeof msg.state === "object" ? msg.state : {};
         await touch(machineId, { agent_state: JSON.stringify({ running: !!s.running, watching: !!s.watching, gpm: s.gpm === undefined ? null : !!s.gpm }) });
+        await reconcileTasks(machineId, s.tasks);
         break;
       }
+      case "task": await applyTask(machineId, msg); await touch(machineId); break;
       case "snapshot": await applySnapshot(machineId, msg); break;
       case "event": await addEvent(machineId, msg); await touch(machineId); break;
       case "progress": await applyProgress(machineId, msg); await touch(machineId); break;
@@ -352,6 +412,7 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
             const cur = await get("SELECT agent_session FROM machines WHERE machine_id = ?", [machineId]);
             if (session && cur?.agent_session !== session) {
               await run("UPDATE activity SET state = 'interrupted', detail = 'App đã khởi động lại giữa chừng', updated_at = ? WHERE machine_id = ? AND state IN ('active','waiting')", [nowIso(), machineId]);
+              await run("UPDATE machine_tasks SET outcome = 'interrupted', summary = 'App đã khởi động lại giữa chừng', ended_at = ?, updated_at = ? WHERE machine_id = ? AND outcome = 'running'", [nowIso(), nowIso(), machineId]);
             }
             await touch(machineId, { app_version: str(msg.appVersion, 40) || null, agent_session: session || null });
             ws.send(JSON.stringify({ type: "welcome", heartbeatSec: HEARTBEAT_SEC, snapshotMinSec: SNAPSHOT_MIN_SEC, serverTime: nowIso() }));
@@ -435,12 +496,35 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
     });
   }
 
+  // Task đang chạy chỉ tính là "đang chạy" khi máy còn online và có cập nhật gần đây (heartbeat làm mới updated_at mỗi 20 giây).
+  async function loadTasks(scope, { machineId = null, limit = 40 } = {}) {
+    const [w, p] = scopeSql(scope);
+    const where = [w], params = [...p];
+    if (machineId) { where.push("t.machine_id = ?"); params.push(machineId); }
+    const rows = await all(
+      `SELECT t.* FROM machine_tasks t JOIN machines m ON m.machine_id = t.machine_id WHERE ${where.join(" AND ")}
+       ORDER BY CASE WHEN t.outcome = 'running' THEN 0 ELSE 1 END, t.started_at DESC LIMIT ?`, [...params, limit]);
+    const now = Date.now();
+    return rows.map((t) => ({
+      machine_id: t.machine_id, id: t.task_id, key: t.key, label: t.label, outcome: t.outcome, summary: t.summary, channel: t.channel,
+      done: t.done, total: t.total, started_at: t.started_at, ended_at: t.ended_at,
+      run_sec: secSince(t.started_at, now),
+      live: t.outcome === "running" && conns.has(t.machine_id) && (secSince(t.updated_at, now) ?? 1e9) < STALE_SEC,
+    }));
+  }
+
+  app.get("/api/monitor/tasks", authenticate, needScope, async (req, res) => {
+    try { res.json(await loadTasks(req.scope, { machineId: req.query.machineId || null })); }
+    catch (e) { log.error("tasks error:", e); res.status(500).json({ message: "Failed to load tasks" }); }
+  });
+
   const parseState = (s) => { try { return JSON.parse(s) || {}; } catch { return {}; } };
 
   app.get("/api/monitor/overview", authenticate, needScope, async (req, res) => {
     try {
       const { machines, channels, alerts } = await loadData(req.scope);
       const acts = await loadActivity(req.scope, { onlyLive: true, limit: 300 });
+      const liveTasks = (await loadTasks(req.scope, { limit: 300 })).filter((t) => t.live);
       const out = machines.map((m) => {
         const mine = channels.filter((c) => c.machine_id === m.machine_id);
         const on = mine.filter((c) => c.enabled);
@@ -457,6 +541,8 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
           today_target: on.reduce((s, c) => s + (c.videos_per_day || 0), 0),
           alerts: { error: al.filter((a) => a.severity === "error").length, warning: al.filter((a) => a.severity === "warning").length },
           live_count: live.length,
+          tasks: liveTasks.filter((t) => t.machine_id === m.machine_id).slice(0, 3).map(({ id, key, label, done, total, channel, run_sec }) => ({ id, key, label, done, total, channel, run_sec })),
+          tasks_count: liveTasks.filter((t) => t.machine_id === m.machine_id).length,
           current: live.slice(0, 3).map(({ channel, title, stage, state, detail, upload, stage_sec, total_sec }) => ({ channel, title, stage, state, detail, upload, stage_sec, total_sec })),
         };
       });
@@ -464,7 +550,7 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
         machines: out,
         totals: {
           machines: out.length, online: out.filter((m) => m.online).length, channels: channels.length,
-          running: out.filter((m) => m.live_count > 0).length,
+          running: out.filter((m) => m.live_count > 0 || m.tasks_count > 0).length,
           alerts_error: alerts.filter((a) => a.severity === "error").length,
           alerts_warning: alerts.filter((a) => a.severity === "warning").length,
         },
