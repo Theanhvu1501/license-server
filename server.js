@@ -10,6 +10,7 @@ const http = require("http");
 const createMonitor = require("./monitor");
 const createProviders = require("./providers");
 const createTelegram = require("./telegram");
+const createAppAuth = require("./app-auth");
 
 const app = express();
 app.use(cors());
@@ -86,6 +87,7 @@ function generateJWT(user) {
     username: user.username,
     role: user.role,
     displayName: user.display_name,
+    jti: crypto.randomBytes(8).toString("hex"), // unique ID để blacklist chính xác token này, không ảnh hưởng token khác tạo cùng giây
     // Không nhét permissions vào token: quyền đọc từ DB ở mỗi request nên đổi quyền có hiệu lực ngay
   };
   return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
@@ -349,7 +351,9 @@ function requireRole(...roles) {
 }
 
 // ================== MONITOR (nhận dữ liệu từ app + API giám sát cho web) ==================
-const monitor = createMonitor({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, getPermissions: getRolePermissions });
+// Đăng nhập cho app VidMaster (tài khoản + mật khẩu + mã máy). Phải dựng TRƯỚC monitor vì claim token giám sát cần nó.
+const appAuth = createAppAuth({ app, get: dbGet, run: dbRun, all: dbAll, hashPassword, verifyPassword, getRolePermissions, jwtSecret: JWT_SECRET });
+const monitor = createMonitor({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, getPermissions: getRolePermissions, verifyAppToken: appAuth.verifyAppToken });
 const telegram = createTelegram({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, loadAlertsFor: (id) => monitor.alertsForUser(id) });
 const providers = createProviders({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission });
 

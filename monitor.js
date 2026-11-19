@@ -51,7 +51,7 @@ const secSince = (iso, now = Date.now()) => {
   return Number.isFinite(t) ? Math.max(0, Math.round((now - t) / 1000)) : null;
 };
 
-module.exports = function createMonitor({ app, run, get, all, authenticate, requirePermission, getPermissions, log = console }) {
+module.exports = function createMonitor({ app, run, get, all, authenticate, requirePermission, getPermissions, verifyAppToken, log = console }) {
   const conns = new Map(); // machine_id -> ws đang kết nối (nguồn sự thật cho "online")
 
   // ======================= DB =======================
@@ -348,6 +348,12 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
       if (claimLimited(req.ip)) return res.status(429).json({ message: "Too many requests" });
       const machineId = str(req.body?.machineId, 200);
       if (!machineId) return res.status(400).json({ message: "machineId required" });
+      // Phải kèm token đăng nhập của app, và token đó phải thuộc đúng máy này. Có mã máy thôi là KHÔNG đủ.
+      const appToken = /^Bearer (\S+)$/.exec(req.headers.authorization || "")?.[1];
+      if (!appToken || !verifyAppToken) return res.status(401).json({ message: "Cần đăng nhập" });
+      const auth = await verifyAppToken(appToken);
+      if (!auth.ok) return res.status(auth.code).json({ message: "Phiên đăng nhập không hợp lệ", reason: auth.reason });
+      if (auth.machine.machine_id !== machineId) return res.status(403).json({ message: "Token không thuộc máy này" });
       const m = await get("SELECT machine_id, status, agent_token_hash FROM machines WHERE machine_id = ?", [machineId]);
       if (!m) return res.status(404).json({ message: "Machine not registered" });
       if (m.status !== "active") return res.status(403).json({ message: "License revoked" });
