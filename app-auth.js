@@ -1,24 +1,25 @@
-// Đăng nhập cho APP VidMaster: tài khoản + mật khẩu + mã máy.
+// Đăng nhập cho APP VidMaster: tài khoản + mật khẩu (mã máy do app tự gửi, người dùng không phải nhập).
 //
 // Chỉ cho vào khi TẤT CẢ đều đúng:
 //   1. tài khoản tồn tại và đang hoạt động,
 //   2. mật khẩu đúng,
-//   3. mã máy đang được gán cho CHÍNH tài khoản này trong DB (admin gán trên web),
+//   3. máy này đã thuộc tài khoản, HOẶC tài khoản còn chỗ trống (số máy tối đa do admin đặt) thì máy được tự đăng ký,
 //   4. license của máy còn hiệu lực (active).
 //
-// Mọi lý do từ chối trả về CÙNG một thông báo chung, để kẻ đoán không biết là sai tài khoản, sai mật khẩu hay sai máy.
-// Chỉ riêng "license bị thu hồi" và "tài khoản bị khóa" nói rõ (người dùng thật cần biết để liên hệ admin), và chỉ nói
-// SAU KHI mật khẩu đã đúng, nên không lộ thông tin cho người chưa có mật khẩu.
+// Hết chỗ thì từ chối: phải nhờ admin xóa máy cũ (hoặc tăng số máy tối đa) trên web.
 //
-// Token của app là JWT riêng (aud = "app") GẮN CỨNG với machineId và mỗi lần dùng đều kiểm tra lại DB: admin gỡ máy,
-// thu hồi license, khóa tài khoản hay đổi mật khẩu thì token ngừng hiệu lực ngay, không phải chờ hết hạn.
+// Sai tài khoản/mật khẩu trả CÙNG một thông báo chung để kẻ đoán không biết sai ở đâu. Mọi thông báo cụ thể hơn
+// (hết chỗ, máy của tài khoản khác, bị khóa, bị thu hồi) chỉ được nói SAU KHI mật khẩu đã đúng.
+//
+// Token của app là JWT riêng (aud = "vidmaster-app") GẮN CỨNG với machineId và mỗi lần dùng đều kiểm tra lại DB: admin gỡ
+// máy, thu hồi license, khóa tài khoản hay đổi mật khẩu thì token ngừng hiệu lực ngay, không phải chờ hết hạn.
 
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 
 const APP_AUD = "vidmaster-app";
 const APP_TOKEN_TTL = process.env.APP_TOKEN_EXPIRES_IN || "30d";
-const GENERIC_FAIL = "Tài khoản, mật khẩu hoặc mã máy không đúng";
+const GENERIC_FAIL = "Tài khoản hoặc mật khẩu không đúng";
 const WINDOW_MS = 15 * 60_000;
 const MAX_FAIL_PER_IP = 30;
 const MAX_FAIL_PER_ACCOUNT = 8;
@@ -26,6 +27,8 @@ const LOCK_MS = 15 * 60_000;
 const MACHINE_ID_RE = /^[A-Za-z0-9._:-]{8,128}$/;
 
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
+// Tên máy do app gửi: không tin, bỏ ký tự điều khiển, cắt độ dài (web tự escape khi hiện)
+const cleanHostname = (v) => str(v, 200).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
 
 /** Bộ đếm lần sai: chặn dò mật khẩu theo IP và theo tài khoản (kể cả tài khoản không tồn tại, để không lộ ai tồn tại). */
 function createLimiter({ now = () => Date.now(), maxIp = MAX_FAIL_PER_IP, maxAccount = MAX_FAIL_PER_ACCOUNT, windowMs = WINDOW_MS, lockMs = LOCK_MS } = {}) {
@@ -82,10 +85,39 @@ module.exports = function createAppAuth({ app, get, run, all, hashPassword, veri
     return { ok: true, user, machine: m };
   }
 
+  const usage = async (userId) => get(
+    "SELECT (SELECT COUNT(*) FROM machines WHERE user_id = u.id) AS used, COALESCE(u.max_machines, 1) AS max FROM users u WHERE u.id = ?", [userId]);
+
+  /**
+   * Chiếm một chỗ cho máy này, trong MỘT câu lệnh duy nhất (đếm + thêm cùng lúc) nên hai máy đăng nhập cùng lúc
+   * khi chỉ còn một chỗ thì chỉ một máy thắng. Trả true nếu máy đã thuộc tài khoản sau lệnh này.
+   * @param existing  máy đã có trong DB nhưng chưa gán cho ai (admin thêm sẵn) -> nhận lấy thay vì tạo mới
+   */
+  async function claimSlot(userId, machineId, hostname, existing) {
+    if (existing) {
+      const r = await run(
+        `UPDATE machines SET user_id = ?, hostname = ? WHERE machine_id = ? AND user_id IS NULL
+           AND (SELECT COUNT(*) FROM machines WHERE user_id = ?) < COALESCE((SELECT max_machines FROM users WHERE id = ?), 1)`,
+        [userId, hostname, machineId, userId, userId]);
+      if (r.changes > 0) return true;
+    } else {
+      const r = await run(
+        `INSERT OR IGNORE INTO machines (machine_id, user_id, note, hostname)
+         SELECT ?, u.id, ?, ? FROM users u
+          WHERE u.id = ? AND (SELECT COUNT(*) FROM machines WHERE user_id = u.id) < COALESCE(u.max_machines, 1)`,
+        [machineId, hostname || null, hostname || null, userId]);
+      if (r.changes > 0) return true;
+    }
+    // Không chèn được: hoặc hết chỗ, hoặc chính máy này vừa được đăng ký bởi yêu cầu song song của cùng tài khoản
+    const again = await get("SELECT user_id FROM machines WHERE machine_id = ?", [machineId]);
+    return !!again && again.user_id === userId;
+  }
+
   app.post("/api/app/login", async (req, res) => {
     const username = str(req.body?.username, 80).trim();
     const password = typeof req.body?.password === "string" ? req.body.password.slice(0, 200) : "";
     const machineId = str(req.body?.machineId, 200).trim();
+    const hostname = cleanHostname(req.body?.hostname);
     const ipKey = req.ip || "?", acctKey = username.toLowerCase() || "?";
 
     try {
@@ -101,21 +133,37 @@ module.exports = function createAppAuth({ app, get, run, all, hashPassword, veri
       const passOk = user ? verifyPassword(password, user.password_salt, user.password_hash) : (verifyPassword(password, DUMMY.salt, DUMMY.hash), false);
       if (!user || !passOk) { limiter.fail(ipKey, acctKey); return res.status(401).json({ message: GENERIC_FAIL }); }
 
-      // Mật khẩu đã đúng: từ đây mới được nói rõ lý do
+      // Mật khẩu đã đúng: từ đây mới được nói rõ lý do. Các lý do này KHÔNG tính vào bộ đếm sai mật khẩu.
       if (user.status !== "active") return res.status(403).json({ message: "Tài khoản đã bị khóa. Liên hệ quản trị viên." });
-      const m = await get("SELECT machine_id, user_id, status FROM machines WHERE machine_id = ?", [machineId]);
-      if (!m || m.user_id !== user.id) {
-        limiter.fail(ipKey, acctKey); // đoán mã máy cũng tính là một lần sai
-        return res.status(401).json({ message: GENERIC_FAIL });
+
+      let m = await get("SELECT machine_id, user_id, status FROM machines WHERE machine_id = ?", [machineId]);
+      if (m && m.user_id && m.user_id !== user.id) {
+        return res.status(403).json({ message: "Máy này đang được đăng ký cho tài khoản khác. Liên hệ quản trị viên." });
       }
-      if (m.status !== "active") return res.status(403).json({ message: "License của máy này đã bị thu hồi. Liên hệ quản trị viên." });
+      if (m && m.status !== "active") return res.status(403).json({ message: "License của máy này đã bị thu hồi. Liên hệ quản trị viên." });
+
+      let isNew = false;
+      if (!m || !m.user_id) {
+        if (!(await claimSlot(user.id, machineId, hostname, !!m))) {
+          const u = await usage(user.id);
+          return res.status(403).json({
+            message: `Tài khoản đã dùng hết số máy được phép (${u.used}/${u.max}). Liên hệ quản trị viên để gỡ máy cũ.`,
+            code: "machine-limit", used: u.used, max: u.max,
+          });
+        }
+        isNew = true;
+      } else if (hostname) {
+        await run("UPDATE machines SET hostname = ? WHERE machine_id = ?", [hostname, machineId]); // đổi tên máy thì cập nhật theo
+      }
 
       limiter.ok(acctKey);
       await run("UPDATE machines SET last_check_at = CURRENT_TIMESTAMP WHERE machine_id = ?", [machineId]);
       const token = sign(user, machineId);
       const decoded = jwt.decode(token);
+      const u = await usage(user.id);
       res.json({
-        message: "OK", token, expiresAt: new Date(decoded.exp * 1000).toISOString(),
+        message: "OK", token, expiresAt: new Date(decoded.exp * 1000).toISOString(), newMachine: isNew,
+        machines: { used: u.used, max: u.max },
         user: { id: user.id, username: user.username, displayName: user.display_name, role: user.role, permissions: await getRolePermissions(user.role) },
       });
     } catch (e) { log.error("app login error:", e?.message); res.status(500).json({ message: "Đăng nhập thất bại, thử lại sau" }); }
@@ -135,4 +183,4 @@ module.exports = function createAppAuth({ app, get, run, all, hashPassword, veri
   return { verifyAppToken, limiter };
 };
 
-module.exports.internals = { createLimiter, GENERIC_FAIL, APP_AUD, MACHINE_ID_RE, timingSafeEqualStr };
+module.exports.internals = { createLimiter, GENERIC_FAIL, APP_AUD, MACHINE_ID_RE, timingSafeEqualStr, cleanHostname };

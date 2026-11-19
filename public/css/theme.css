@@ -141,7 +141,7 @@ svg.ico { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: current
 .form-group:last-child { margin-bottom: 0; }
 label { display: block; margin-bottom: var(--space-sm); color: var(--text-secondary); font-size: 13px; font-weight: 500; }
 label .hint { color: var(--text-muted); font-weight: 400; }
-.input, input[type="text"], input[type="password"], input[type="email"], select {
+.input, input[type="text"], input[type="password"], input[type="email"], input[type="number"], select {
   width: 100%; padding: 10px var(--space-md); background: var(--bg-tertiary);
   border: 1px solid var(--border-default); border-radius: var(--radius-md);
   color: var(--text-primary); font-size: 13px; font-family: inherit; transition: var(--transition-smooth);
@@ -154,6 +154,21 @@ select { appearance: none; cursor: pointer; padding-right: 32px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2'%3E%3Cpolyline points='6,9 12,15 18,9'%3E%3C/polyline%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 12px center; }
 .form-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--space-md); }
+
+/* Bộ tăng giảm số: [ − ] 1 [ + ] cùng màu, viền, bo góc và trạng thái focus với các ô nhập khác */
+.stepper { display: flex; align-items: stretch; background: var(--bg-tertiary); border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; transition: var(--transition-smooth); }
+.stepper:hover { border-color: var(--text-muted); }
+.stepper:focus-within { border-color: var(--accent-primary); box-shadow: 0 0 0 3px var(--border-focus); }
+.stepper button { flex: none; width: 42px; display: grid; place-items: center; background: transparent; border: 0; color: var(--text-secondary); cursor: pointer; transition: background .15s, color .15s; }
+.stepper button:first-child { border-right: 1px solid var(--border-default); }
+.stepper button:last-child { border-left: 1px solid var(--border-default); }
+.stepper button:hover:not(:disabled) { background: var(--bg-hover); color: var(--accent-primary); }
+.stepper button:active:not(:disabled) { background: var(--bg-elevated); }
+.stepper button:disabled { opacity: .35; cursor: not-allowed; }
+.stepper button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+.stepper input[type="number"] { flex: 1; min-width: 0; width: auto; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; background: transparent; border: 0; border-radius: 0; box-shadow: none; padding: 10px 4px; -moz-appearance: textfield; appearance: textfield; }
+.stepper input[type="number"]:hover, .stepper input[type="number"]:focus { background: transparent; border: 0; box-shadow: none; }
+.stepper input[type="number"]::-webkit-inner-spin-button, .stepper input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .input-wrap { position: relative; }
 .input-wrap > span:first-child { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; display: flex; }
 .input-wrap > input { padding-left: 38px; }
@@ -205,7 +220,9 @@ code { background: var(--bg-tertiary); padding: 3px 8px; border-radius: var(--ra
 .muted { color: var(--text-muted); }
 .empty { padding: 56px var(--space-lg); text-align: center; color: var(--text-muted); }
 .empty strong { display: block; color: var(--text-secondary); font-size: 15px; margin-bottom: 4px; }
-.empty .ico { width: 36px; height: 36px; margin-bottom: 10px; opacity: .6; }
+.empty > .ico { width: 36px; height: 36px; margin-bottom: 10px; opacity: .6; }
+/* Icon trong nút nằm trong khối trống: cỡ chữ, không bị phóng to theo icon minh họa */
+.empty .btn .ico { width: 16px; height: 16px; margin: 0; opacity: 1; }
 
 .badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; }
 .badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -241,7 +258,10 @@ code { background: var(--bg-tertiary); padding: 3px 8px; border-radius: var(--ra
 .modal-header p { font-size: 12px; color: var(--text-muted); margin-top: 1px; }
 .modal-close { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; background: var(--bg-tertiary); border: none; border-radius: var(--radius-md); color: var(--text-secondary); cursor: pointer; transition: var(--transition-smooth); }
 .modal-close:hover { background: var(--bg-hover); color: var(--text-primary); }
-.modal-body { padding: var(--space-xl); overflow-y: auto; }
+/* Form nằm giữa header và footer phải là phần tử flex co được, nếu không phần thân dài (danh sách quyền) bị cắt thay vì cuộn */
+.modal-content > form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.modal-body { padding: var(--space-xl); overflow-y: auto; min-height: 0; flex: 1 1 auto; overscroll-behavior: contain; }
+.modal-header, .modal-footer { flex: none; }
 .modal-footer { display: flex; gap: var(--space-sm); justify-content: flex-end; padding: var(--space-lg) var(--space-xl); background: var(--bg-primary); border-top: 1px solid var(--border-default); }
 .modal-footer .btn-secondary { min-width: 90px; }
 .modal-footer .btn-primary, .modal-footer .btn-danger { min-width: 110px; }

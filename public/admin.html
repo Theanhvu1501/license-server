@@ -156,6 +156,15 @@
               <div class="form-group"><label for="u-role">Vai trò</label><select id="u-role"></select></div>
               <div class="form-group" id="u-status-wrap"><label for="u-status">Trạng thái</label><select id="u-status"><option value="active">Hoạt động</option><option value="disabled">Đã khóa</option></select></div>
             </div>
+            <div class="form-row">
+              <div class="form-group"><label for="u-max">Số máy được đăng nhập <span class="hint">(1 – 100)</span></label>
+                <div class="stepper" role="group" aria-label="Số máy được đăng nhập">
+                  <button type="button" id="u-max-dec" aria-label="Giảm 1 máy"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                  <input type="number" id="u-max" min="1" max="100" step="1" value="1" inputmode="numeric" required />
+                  <button type="button" id="u-max-inc" aria-label="Tăng 1 máy"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                </div>
+              </div>
+            </div>
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" data-close="user-modal">Hủy</button>
@@ -341,6 +350,12 @@
       const empty = (iconName, title, text, cols) =>
         `<tr><td colspan="${cols}"><div class="empty">${icon(iconName)}<strong>${title}</strong>${text}</div></td></tr>`;
 
+      // "đã dùng/tối đa": đầy thì chuyển màu cảnh báo để admin thấy ngay ai sắp bị chặn
+      const slotBadge = (u) => {
+        const used = u.machine_count || 0, max = u.max_machines || 1;
+        return `<span class="badge plain ${used >= max ? "badge-warning" : "badge-success"}" title="Đã dùng ${used} trên ${max} máy được phép">${used}/${max}</span>`;
+      };
+
       function renderUsers() {
         const q = $("search-users").value.toLowerCase().trim();
         const role = $("filter-role").value;
@@ -353,7 +368,7 @@
               <div><div class="n">${esc(u.display_name || u.username)}</div><div class="u">@${esc(u.username)}${u.email ? " · " + esc(u.email) : ""}</div></div></div></td>
             <td><span class="badge plain ${u.role === "admin" ? "badge-purple" : "badge-brand"}">${esc(roleLabel(u.role))}</span></td>
             <td><span class="badge ${u.status === "active" ? "badge-success" : "badge-danger"}">${u.status === "active" ? "Hoạt động" : "Đã khóa"}</span></td>
-            <td>${u.machine_count || 0}</td>
+            <td>${slotBadge(u)}</td>
             <td class="hide-sm muted">${fmtDate(u.created_at, false)}</td>
             <td class="actions">
               <button class="btn-icon warn" data-act="edit-user" data-id="${u.id}" title="Sửa">${icon("edit")}</button>
@@ -372,7 +387,7 @@
           (!q || [m.machine_id, m.note, m.owner_username, m.owner_name].some((v) => (v || "").toLowerCase().includes(q))));
         $("machines-body").innerHTML = rows.length ? rows.map((m) => `
           <tr>
-            <td><code>${esc(m.machine_id)}</code></td>
+            <td><code>${esc(m.machine_id)}</code>${m.hostname ? `<div class="muted" style="font-size:12px;margin-top:2px">${esc(m.hostname)}</div>` : ""}</td>
             <td>${m.note ? esc(m.note) : '<span class="muted">—</span>'}</td>
             <td>${m.user_id ? `<div class="user-cell"><div class="avatar" style="width:26px;height:26px;font-size:11px">${esc(initials(m.owner_name || m.owner_username))}</div><span>${esc(m.owner_name || m.owner_username)}</span></div>` : '<span class="badge plain badge-warning">Chưa gán</span>'}</td>
             <td><span class="badge ${m.status === "active" ? "badge-success" : "badge-danger"}">${m.status === "active" ? "Active" : "Revoked"}</span></td>
@@ -393,7 +408,7 @@
       function renderRecent() {
         $("recent-users").innerHTML = users.slice(0, 5).map((u) => `
           <div class="list-row"><div class="avatar">${esc(initials(u.display_name || u.username))}</div>
-            <div class="grow"><div class="t">${esc(u.display_name || u.username)}</div><div class="s">@${esc(u.username)} · ${u.machine_count || 0} máy</div></div>
+            <div class="grow"><div class="t">${esc(u.display_name || u.username)}</div><div class="s">@${esc(u.username)} · ${u.machine_count || 0}/${u.max_machines || 1} máy</div></div>
             <span class="badge ${u.status === "active" ? "badge-success" : "badge-danger"}">${u.status === "active" ? "Hoạt động" : "Đã khóa"}</span></div>`).join("")
           || `<div class="empty"><strong>Chưa có người dùng</strong></div>`;
         $("recent-machines").innerHTML = machines.slice(0, 5).map((m) => `
@@ -421,11 +436,27 @@
         $("u-email").value = u?.email || "";
         $("u-role").value = u?.role || "user";
         $("u-status").value = u?.status || "active";
+        $("u-max").value = u?.max_machines || 1;
+        syncStepper();
         $("u-status-wrap").classList.toggle("hidden", !u);
         $("u-pass-hint").textContent = u ? "(để trống nếu không đổi)" : "(tối thiểu 6 ký tự)";
         $("u-password").required = !u;
         openModal("user-modal");
       }
+      // Bộ tăng giảm số máy: luôn nằm trong 1..100, nút mờ đi ở biên
+      const maxEl = $("u-max");
+      const clampMax = (v) => Math.min(100, Math.max(1, Math.round(Number(v) || 1)));
+      const syncStepper = () => {
+        const v = Number(maxEl.value);
+        $("u-max-dec").disabled = !(v > 1);
+        $("u-max-inc").disabled = !(v < 100);
+      };
+      const bump = (d) => { maxEl.value = clampMax((Number(maxEl.value) || 1) + d); syncStepper(); };
+      $("u-max-dec").onclick = () => bump(-1);
+      $("u-max-inc").onclick = () => bump(1);
+      maxEl.addEventListener("input", syncStepper);
+      maxEl.addEventListener("blur", () => { if (maxEl.value !== "") { maxEl.value = clampMax(maxEl.value); } syncStepper(); });
+
       $("add-user-btn").onclick = () => openUser();
 
       $("user-form").addEventListener("submit", async (e) => {
@@ -435,11 +466,13 @@
           displayName: $("u-display").value.trim(),
           email: $("u-email").value.trim(),
           role: $("u-role").value,
+          maxMachines: Number($("u-max").value),
         };
         const pw = $("u-password").value;
         if (!id) body.username = $("u-username").value.trim();
         if (pw) body.password = pw;
         if (id) body.status = $("u-status").value;
+        if (!Number.isInteger(body.maxMachines) || body.maxMachines < 1 || body.maxMachines > 100) return toast("Số máy phải là số nguyên từ 1 đến 100", "error");
         if (!id && pw.length < 6) return toast("Mật khẩu tối thiểu 6 ký tự", "error");
         if (id && pw && pw.length < 6) return toast("Mật khẩu tối thiểu 6 ký tự", "error");
 

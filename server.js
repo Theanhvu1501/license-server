@@ -160,6 +160,12 @@ async function initDb() {
     )
   `);
 
+  // Số máy tối đa mỗi tài khoản được đăng nhập app (máy tự đăng ký khi đăng nhập, xem app-auth.js) + tên máy do app gửi lên
+  for (const [tbl, col, type] of [["users", "max_machines", "INTEGER"], ["machines", "hostname", "TEXT"]]) {
+    const have = (await dbAll(`SELECT name FROM pragma_table_info('${tbl}')`)).map((r) => r.name);
+    if (!have.includes(col)) await dbRun(`ALTER TABLE ${tbl} ADD COLUMN ${col} ${type}`);
+  }
+
   await dbRun(`
     CREATE TABLE IF NOT EXISTS token_blacklist (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -207,6 +213,10 @@ async function initDb() {
   }
 
   await dbRun("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
+  if (!(await dbGet("SELECT key FROM meta WHERE key = 'migrate:max-machines'"))) {
+    await dbRun("UPDATE users SET max_machines = MAX(1, (SELECT COUNT(*) FROM machines WHERE user_id = users.id)) WHERE max_machines IS NULL");
+    await dbRun("INSERT INTO meta (key, value) VALUES ('migrate:max-machines', ?)", [new Date().toISOString()]);
+  }
   for (const g of GRANT_ONCE) {
     if (await dbGet("SELECT key FROM meta WHERE key = ?", [`grant:${g.id}`])) continue;
     if (await roleExists(g.role)) {
@@ -253,6 +263,12 @@ function canGrant(reqUser, perms) {
   if (reqUser.role === "admin") return true;
   const mine = new Set(reqUser.permissions);
   return perms.every((p) => mine.has(p));
+}
+
+// Số máy tối đa: số nguyên 1..100. Trả null nếu không hợp lệ.
+function parseMaxMachines(v) {
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return Number.isInteger(n) && n >= 1 && n <= 100 ? n : null;
 }
 
 // Cleanup expired blacklisted tokens periodically
@@ -632,7 +648,8 @@ app.get("/api/admin/users", authenticate, requirePermission("users:read"), async
   try {
     const users = await dbAll(`
       SELECT u.id, u.username, u.role, u.display_name, u.email, u.status, u.created_at, u.updated_at,
-             (SELECT COUNT(*) FROM machines WHERE user_id = u.id) as machine_count
+             (SELECT COUNT(*) FROM machines WHERE user_id = u.id) as machine_count,
+             COALESCE(u.max_machines, 1) as max_machines
       FROM users u
       ORDER BY u.created_at DESC
     `);
@@ -648,7 +665,8 @@ app.get("/api/admin/users/:id", authenticate, requirePermission("users:read"), a
   try {
     const user = await dbGet(`
       SELECT u.id, u.username, u.role, u.display_name, u.email, u.status, u.created_at, u.updated_at,
-             (SELECT COUNT(*) FROM machines WHERE user_id = u.id) as machine_count
+             (SELECT COUNT(*) FROM machines WHERE user_id = u.id) as machine_count,
+             COALESCE(u.max_machines, 1) as max_machines
       FROM users u WHERE u.id = ?
     `, [req.params.id]);
 
@@ -665,7 +683,7 @@ app.get("/api/admin/users/:id", authenticate, requirePermission("users:read"), a
 
 // Create user
 app.post("/api/admin/users", authenticate, requirePermission("users:create"), async (req, res) => {
-  const { username, password, role, displayName, email } = req.body;
+  const { username, password, role, displayName, email, maxMachines } = req.body;
 
   if (!username || !password) {
     return res.status(400).json({ message: "Username and password required" });
@@ -674,6 +692,9 @@ app.post("/api/admin/users", authenticate, requirePermission("users:create"), as
   if (password.length < 6) {
     return res.status(400).json({ message: "Password must be at least 6 characters" });
   }
+
+  const maxM = maxMachines === undefined || maxMachines === "" ? 1 : parseMaxMachines(maxMachines);
+  if (maxM === null) return res.status(400).json({ message: "Số máy tối đa phải là số nguyên từ 1 đến 100" });
 
   try {
     if (role) {
@@ -687,8 +708,8 @@ app.post("/api/admin/users", authenticate, requirePermission("users:create"), as
 
     const { salt, hash } = hashPassword(password);
     const result = await dbRun(
-      "INSERT INTO users (username, password_hash, password_salt, role, display_name, email) VALUES (?, ?, ?, ?, ?, ?)",
-      [username, hash, salt, role || "user", displayName || username, email || null]
+      "INSERT INTO users (username, password_hash, password_salt, role, display_name, email, max_machines) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [username, hash, salt, role || "user", displayName || username, email || null, maxM]
     );
 
     res.json({ message: "OK", userId: result.lastID });
@@ -701,7 +722,7 @@ app.post("/api/admin/users", authenticate, requirePermission("users:create"), as
 // Update user
 app.put("/api/admin/users/:id", authenticate, requirePermission("users:update"), async (req, res) => {
   const { id } = req.params;
-  const { displayName, email, role, status, password } = req.body;
+  const { displayName, email, role, status, password, maxMachines } = req.body;
 
   try {
     const user = await dbGet("SELECT * FROM users WHERE id = ?", [id]);
@@ -747,6 +768,13 @@ app.put("/api/admin/users/:id", authenticate, requirePermission("users:update"),
       const { salt, hash } = hashPassword(password);
       updateFields.push("password_hash = ?, password_salt = ?");
       params.push(hash, salt);
+    }
+
+    if (maxMachines !== undefined) {
+      const mm = parseMaxMachines(maxMachines);
+      if (mm === null) return res.status(400).json({ message: "Số máy tối đa phải là số nguyên từ 1 đến 100" });
+      updateFields.push("max_machines = ?");
+      params.push(mm);
     }
 
     if (updateFields.length === 0) {
@@ -808,7 +836,7 @@ app.get("/api/admin/machines", authenticate, requirePermission("machines:read"),
     // Liệt kê cột tường minh (không dùng m.*) để không bao giờ lộ agent_token_hash ra web
     const machines = await dbAll(`
       SELECT m.machine_id, m.user_id, m.status, m.note, m.created_at, m.last_check_at,
-             m.last_seen_at, m.app_version, m.agent_token_hint,
+             m.last_seen_at, m.app_version, m.agent_token_hint, m.hostname,
              u.username as owner_username, u.display_name as owner_name
       FROM machines m
       LEFT JOIN users u ON m.user_id = u.id

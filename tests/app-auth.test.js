@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { internals } = require("../app-auth");
-const { createLimiter, GENERIC_FAIL, APP_AUD, MACHINE_ID_RE, timingSafeEqualStr } = internals;
+const { createLimiter, GENERIC_FAIL, APP_AUD, MACHINE_ID_RE, timingSafeEqualStr, cleanHostname } = internals;
 
 // ---------------- rate limiter ----------------
 test("limiter: lần đầu luôn cho phép", () => {
@@ -39,7 +39,6 @@ test("limiter: ok() xóa bộ đếm tài khoản, giữ IP", () => {
   assert.ok(lim.blockedFor("ip", "u") > 0);
   lim.ok("u");
   assert.equal(lim.blockedFor("ip", "u"), 0, "tài khoản được mở");
-  // IP vẫn còn 2 lần sai
   lim.fail("ip", "other"); lim.fail("ip", "other"); lim.fail("ip", "other");
   assert.ok(lim.blockedFor("ip", "another") > 0, "IP vẫn bị đếm");
 });
@@ -48,9 +47,9 @@ test("limiter: ok() xóa bộ đếm tài khoản, giữ IP", () => {
 test("MACHINE_ID_RE: cho phép các mã máy thực, chặn chuỗi lạ", () => {
   assert.ok(MACHINE_ID_RE.test("A1B2C3D4-E5F6-7890-ABCD-EF1234567890"));
   assert.ok(MACHINE_ID_RE.test("WIN_PC.local:main"));
-  assert.ok(!MACHINE_ID_RE.test("abc"));     // quá ngắn
-  assert.ok(!MACHINE_ID_RE.test("a".repeat(200))); // quá dài
-  assert.ok(!MACHINE_ID_RE.test("abc<script>")); // ký tự lạ
+  assert.ok(!MACHINE_ID_RE.test("abc"));
+  assert.ok(!MACHINE_ID_RE.test("a".repeat(200)));
+  assert.ok(!MACHINE_ID_RE.test("abc<script>"));
 });
 
 test("timingSafeEqualStr: so sánh đúng, không lộ qua thời gian", () => {
@@ -59,10 +58,18 @@ test("timingSafeEqualStr: so sánh đúng, không lộ qua thời gian", () => {
   assert.ok(!timingSafeEqualStr("abc", "abcd"));
 });
 
-test("GENERIC_FAIL không chứa từ khóa gợi ý", () => {
-  assert.ok(!/không tồn tại|không đúng mật khẩu|không có máy/i.test(GENERIC_FAIL));
+test("GENERIC_FAIL không chứa từ khóa gợi ý, không nhắc mã máy", () => {
+  assert.ok(!/không tồn tại|không đúng mật khẩu|không có máy|mã máy/i.test(GENERIC_FAIL));
 });
 
 test("APP_AUD là chuỗi xác định", () => {
   assert.equal(APP_AUD, "vidmaster-app");
+});
+
+test("cleanHostname: bỏ ký tự điều khiển, gộp khoảng trắng, cắt 80 ký tự, kiểu lạ -> chuỗi rỗng", () => {
+  assert.equal(cleanHostname("  PC-VĂN-PHÒNG \u0007\n  1 "), "PC-VĂN-PHÒNG 1");
+  assert.equal(cleanHostname("x".repeat(500)).length, 80);
+  assert.equal(cleanHostname(undefined), "");
+  assert.equal(cleanHostname({ a: 1 }), "");
+  assert.equal(cleanHostname(12345), "");
 });
