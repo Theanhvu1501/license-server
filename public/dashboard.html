@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Máy của tôi - VidMaster Control</title>
+    <link rel="icon" href="/assets/icon.ico" />
+    <link rel="stylesheet" href="/css/theme.css" />
+    <link rel="stylesheet" href="/css/monitor.css" />
+    <link rel="stylesheet" href="/css/dashboard.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="header-logo">
+          <img src="/assets/icon.ico" alt="" />
+          <span class="header-title">VidMaster</span>
+          <span class="header-sub hide-sm">Control</span>
+        </div>
+        <div class="header-actions">
+          <div id="notif-bell"></div>
+          <div id="user-menu"></div>
+        </div>
+      </header>
+
+      <main class="content">
+        <div class="tab-header">
+          <div><h2>Dashboard</h2><p>Tình hình các kênh của bạn và những gì cần xử lý</p></div>
+          <button class="btn btn-secondary" id="refresh-btn"><span data-icon="refresh"></span>Làm mới</button>
+        </div>
+
+        <div id="dash-root" class="hidden"></div>
+
+        <div class="tab-header" style="margin-top:var(--space-2xl)">
+          <div><h2 style="font-size:17px">Máy của tôi</h2><p>Các máy đã được cấp license cho tài khoản của bạn</p></div>
+        </div>
+
+        <div class="stats">
+          <div class="card stat"><div class="stat-icon purple"><span data-icon="machine"></span></div><div><div class="stat-value" id="s-total">0</div><div class="stat-label">Tổng số máy</div></div></div>
+          <div class="card stat"><div class="stat-icon green"><span data-icon="checkCircle"></span></div><div><div class="stat-value" id="s-active">0</div><div class="stat-label">License active</div></div></div>
+          <div class="card stat"><div class="stat-icon red"><span data-icon="ban"></span></div><div><div class="stat-value" id="s-revoked">0</div><div class="stat-label">Bị thu hồi</div></div></div>
+        </div>
+
+        <div class="card">
+          <div class="panel-title">Danh sách máy</div>
+          <div id="machines"></div>
+        </div>
+
+        <div id="monitor-wrap" class="hidden" style="margin-top:var(--space-2xl)">
+          <div class="tab-header"><div><h2>Giám sát</h2><p>Trạng thái máy, kênh, cảnh báo và proxy của bạn</p></div></div>
+          <div id="monitor-root"></div>
+        </div>
+      </main>
+    </div>
+
+    <script src="/js/ui.js"></script>
+    <script src="/js/charts.js"></script>
+    <script src="/js/dashboard-view.js"></script>
+    <script src="/js/monitor.js"></script>
+    <script src="/js/notifications.js"></script>
+    <script src="/js/telegram-view.js"></script>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let me = Auth.user();
+      let Dashboard = null;
+      if (!Auth.token()) location.replace("/login.html");
+      // Quyền lấy mới từ server; ai có quyền quản trị thì chuyển sang trang quản trị
+      Auth.refresh().then((u) => {
+        me = { ...me, ...u };
+        if (homeFor(me.permissions) === "/admin.html") return location.replace("/admin.html");
+        UserMenu.update(me);
+        const can = (p) => me.permissions.includes(p);
+        if (can("monitor:read") || can("monitor:read:own")) {
+          $("monitor-wrap").classList.remove("hidden");
+          const mon = Monitor.mount($("monitor-root"), { can });
+          $("dash-root").classList.remove("hidden");
+          Dashboard = DashboardView.mount($("dash-root"), {
+            onOpenMachine: (id) => { mon.openMachine(id); $("monitor-wrap").scrollIntoView({ behavior: "smooth" }); },
+            onOpenMonitor: () => $("monitor-wrap").scrollIntoView({ behavior: "smooth" }),
+          });
+          Notifications.mount($("notif-bell"), {
+            onOpenMonitor: (it) => { const id = it.machine_id || it.machineId; if (id) mon.openMachine(id); $("monitor-wrap").scrollIntoView({ behavior: "smooth" }); },
+          });
+        }
+        if (!me.permissions.includes("machines:read:own")) {
+          $("machines").innerHTML = `<div class="empty">${icon("lock")}<strong>Chưa được cấp quyền</strong>Vai trò của bạn chưa có quyền xem máy. Liên hệ quản trị viên.</div>`;
+        } else load();
+      }).catch(() => {});
+
+      hydrateIcons();
+      UserMenu.mount($("user-menu"), me);
+
+      async function load(showToast = false) {
+        try {
+          const list = await api("/api/user/machines");
+          const active = list.filter((m) => m.status === "active").length;
+          $("s-total").textContent = list.length;
+          $("s-active").textContent = active;
+          $("s-revoked").textContent = list.length - active;
+          $("machines").innerHTML = list.length
+            ? `<div class="machine-grid">${list.map((m) => `
+                <div class="machine-card ${m.status === "active" ? "ok" : "bad"}">
+                  <div class="machine-top">
+                    <div class="machine-name">${esc(m.note || "Máy chưa đặt tên")}</div>
+                    <span class="badge ${m.status === "active" ? "badge-success" : "badge-danger"}">${m.status === "active" ? "Active" : "Revoked"}</span>
+                  </div>
+                  <code class="machine-id">${esc(m.machine_id)}</code>
+                  <div class="meta-row"><span class="l">Ngày cấp</span><span class="v">${fmtDate(m.created_at, false)}</span></div>
+                  <div class="meta-row"><span class="l">Lần check cuối</span><span class="v">${fmtDate(m.last_check_at)}</span></div>
+                </div>`).join("")}</div>`
+            : `<div class="empty">${icon("machine")}<strong>Chưa có máy nào</strong>Liên hệ quản trị viên để được cấp license cho máy của bạn.</div>`;
+          if (showToast) toast("Đã làm mới");
+        } catch (e) { toast(e.message, "error"); }
+      }
+      $("refresh-btn").onclick = () => { load(true); Dashboard?.reload(); };
+
+    </script>
+  </body>
+</html>

@@ -1,230 +1,100 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="vi">
   <head>
     <meta charset="UTF-8" />
-    <title>Login - License Admin</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <style>
-      body {
-        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
-          sans-serif;
-        margin: 0;
-        padding: 0;
-        background: radial-gradient(circle at top left, #1d4ed8, #020617 55%);
-        color: #111827;
-        min-height: 100vh;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-
-      .login-container {
-        width: 100%;
-        max-width: 400px;
-        padding: 32px;
-        background: rgba(15, 23, 42, 0.96);
-        border-radius: 16px;
-        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.85);
-        border: 1px solid rgba(148, 163, 184, 0.3);
-        backdrop-filter: blur(16px);
-        color: #e5e7eb;
-      }
-
-      .logo {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 12px;
-        margin-bottom: 24px;
-      }
-
-      .logo-dot {
-        width: 32px;
-        height: 32px;
-        border-radius: 999px;
-        background: conic-gradient(
-          from 220deg,
-          #22c55e,
-          #3b82f6,
-          #a855f7,
-          #22c55e
-        );
-        box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.8),
-          0 0 20px rgba(59, 130, 246, 0.7);
-      }
-
-      h1 {
-        margin: 0;
-        font-size: 24px;
-        color: #e5e7eb;
-      }
-
-      .subtitle {
-        margin: 8px 0 24px;
-        color: #9ca3af;
-        font-size: 14px;
-        text-align: center;
-      }
-
-      .form-group {
-        margin-bottom: 20px;
-      }
-
-      label {
-        display: block;
-        font-size: 13px;
-        color: #9ca3af;
-        margin-bottom: 8px;
-      }
-
-      input {
-        width: 100%;
-        padding: 10px 12px;
-        border-radius: 8px;
-        border: 1px solid rgba(148, 163, 184, 0.5);
-        background: rgba(15, 23, 42, 0.8);
-        color: #e5e7eb;
-        font-size: 14px;
-        box-sizing: border-box;
-        outline: none;
-      }
-
-      input::placeholder {
-        color: #6b7280;
-      }
-
-      input:focus {
-        border-color: #3b82f6;
-        box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.8);
-        background: rgba(15, 23, 42, 1);
-      }
-
-      .btn {
-        width: 100%;
-        padding: 12px;
-        border-radius: 8px;
-        border: none;
-        background: linear-gradient(135deg, #2563eb, #22c55e);
-        color: #ffffff;
-        font-weight: 600;
-        font-size: 14px;
-        cursor: pointer;
-        box-shadow: 0 10px 25px rgba(37, 99, 235, 0.4);
-      }
-
-      .btn:hover {
-        opacity: 0.9;
-      }
-
-      .btn:active {
-        opacity: 0.8;
-      }
-
-      .error {
-        margin-top: 12px;
-        padding: 10px;
-        background: rgba(239, 68, 68, 0.15);
-        border: 1px solid rgba(239, 68, 68, 0.3);
-        border-radius: 8px;
-        color: #fb7185;
-        font-size: 13px;
-        display: none;
-      }
-
-      .error.show {
-        display: block;
-      }
-    </style>
+    <title>Đăng nhập - VidMaster Control</title>
+    <link rel="icon" href="/assets/icon.ico" />
+    <link rel="stylesheet" href="/css/theme.css" />
   </head>
   <body>
-    <div class="login-container">
-      <div class="logo">
-        <span class="logo-dot"></span>
-        <h1>License Admin</h1>
-      </div>
-      <p class="subtitle">Nhập token để đăng nhập</p>
-
-      <form id="login-form">
-        <div class="form-group">
-          <label for="token">Admin Token</label>
-          <input
-            id="token"
-            type="password"
-            placeholder="Nhập admin token..."
-            required
-            autofocus
-          />
+    <div class="auth">
+      <div class="auth-card">
+        <div class="auth-logo">
+          <img src="/assets/icon.ico" alt="VidMaster" />
+          <h1>VidMaster Control</h1>
+          <p>Đăng nhập để quản lý license và máy của bạn</p>
         </div>
-        <button type="submit" class="btn">Đăng nhập</button>
-        <div class="error" id="error-message"></div>
-      </form>
+
+        <form id="login-form" novalidate>
+          <div id="error" class="alert hidden"></div>
+
+          <div class="form-group">
+            <label for="username">Tên đăng nhập</label>
+            <div class="input-wrap">
+              <span data-icon="user"></span>
+              <input id="username" type="text" placeholder="Nhập tên đăng nhập" autocomplete="username" autofocus />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="password">Mật khẩu</label>
+            <div class="input-wrap">
+              <span data-icon="lock"></span>
+              <input id="password" type="password" placeholder="Nhập mật khẩu" autocomplete="current-password" />
+              <button type="button" class="btn-icon toggle" id="toggle" aria-label="Hiện/ẩn mật khẩu"></button>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block" id="submit">Đăng nhập</button>
+        </form>
+
+        <div class="auth-foot">Quên mật khẩu? Liên hệ quản trị viên.</div>
+      </div>
     </div>
 
+    <script src="/js/ui.js"></script>
     <script>
-      const loginForm = document.getElementById("login-form");
-      const tokenInput = document.getElementById("token");
-      const errorMsg = document.getElementById("error-message");
+      hydrateIcons();
+      const $ = (id) => document.getElementById(id);
+      const toggle = $("toggle");
+      toggle.innerHTML = icon("eye");
+      toggle.onclick = () => {
+        const show = $("password").type === "password";
+        $("password").type = show ? "text" : "password";
+        toggle.innerHTML = icon(show ? "eyeOff" : "eye");
+      };
 
-      // Check nếu đã login rồi thì redirect
-      const savedToken = localStorage.getItem("admin_token");
-      if (savedToken) {
-        // Verify token với server
-        fetch("/api/admin/machines", {
-          headers: {
-            Authorization: `Bearer ${savedToken}`,
-          },
-        })
-          .then((res) => {
-            if (res.ok) {
-              window.location.href = "/";
-            } else {
-              localStorage.removeItem("admin_token");
-            }
-          })
-          .catch(() => {
-            localStorage.removeItem("admin_token");
-          });
+      // Điều hướng theo quyền (không theo tên vai trò) để vai trò tự tạo cũng vào đúng trang
+      const go = (user) => (location.href = homeFor(user.permissions));
+
+      // Đã đăng nhập sẵn thì chuyển luôn
+      if (Auth.token()) {
+        fetch("/api/auth/me", { headers: Auth.headers() })
+          .then((r) => (r.ok ? r.json() : Promise.reject()))
+          .then((d) => go(d.user))
+          .catch(() => Auth.clear());
       }
 
-      loginForm.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const token = tokenInput.value.trim();
+      function showError(msg) { const e = $("error"); e.innerHTML = icon("alert") + `<span>${esc(msg)}</span>`; e.classList.remove("hidden"); }
 
-        if (!token) {
-          showError("Vui lòng nhập token");
-          return;
-        }
+      $("login-form").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        $("error").classList.add("hidden");
+        const username = $("username").value.trim();
+        const password = $("password").value;
+        if (!username || !password) return showError("Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu");
 
-        errorMsg.classList.remove("show");
-
+        const btn = $("submit");
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> Đang đăng nhập...';
         try {
-          const res = await fetch("/api/admin/login", {
+          const res = await fetch("/api/auth/login", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token }),
+            body: JSON.stringify({ username, password }),
           });
-
           const data = await res.json();
-
-          if (!res.ok) {
-            showError(data.message || "Token không hợp lệ");
-            return;
-          }
-
-          // Lưu token vào localStorage
-          localStorage.setItem("admin_token", token);
-          // Redirect về trang admin
-          window.location.href = "/";
+          if (!res.ok) throw new Error(data.message === "Invalid credentials" ? "Sai tên đăng nhập hoặc mật khẩu" : data.message === "Account is disabled" ? "Tài khoản đã bị khóa" : data.message || "Đăng nhập thất bại");
+          localStorage.setItem("auth_token", data.token);
+          localStorage.setItem("user_info", JSON.stringify(data.user));
+          go(data.user);
         } catch (err) {
-          console.error(err);
-          showError("Lỗi kết nối server. Vui lòng thử lại.");
+          showError(err.message === "Failed to fetch" ? "Không kết nối được máy chủ" : err.message);
+          btn.disabled = false;
+          btn.textContent = "Đăng nhập";
         }
       });
-
-      function showError(message) {
-        errorMsg.textContent = message;
-        errorMsg.classList.add("show");
-      }
     </script>
   </body>
 </html>

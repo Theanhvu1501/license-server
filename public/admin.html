@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quản trị - VidMaster Control</title>
+    <link rel="icon" href="/assets/icon.ico" />
+    <link rel="stylesheet" href="/css/theme.css" />
+    <link rel="stylesheet" href="/css/monitor.css" />
+    <link rel="stylesheet" href="/css/dashboard.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="header-logo">
+          <button class="btn-icon menu-btn" id="menu-btn" aria-label="Menu"></button>
+          <img src="/assets/icon.ico" alt="" />
+          <span class="header-title">VidMaster</span>
+          <span class="header-sub hide-sm">Control</span>
+        </div>
+        <div class="header-actions">
+          <div id="notif-bell"></div>
+          <div id="user-menu"></div>
+        </div>
+      </header>
+
+      <div class="layout">
+        <nav class="sidebar" id="sidebar">
+          <div class="nav-title">Tổng quan</div>
+          <button class="tab-button active" data-tab="overview"><span data-icon="dashboard"></span>Dashboard</button>
+          <button class="tab-button" data-tab="monitor"><span data-icon="activity"></span>Giám sát<span class="count hidden" id="count-monitor">0</span></button>
+          <div class="nav-title" style="margin-top:12px">Quản lý</div>
+          <button class="tab-button" data-tab="users"><span data-icon="users"></span>Người dùng<span class="count" id="count-users">0</span></button>
+          <button class="tab-button" data-tab="machines"><span data-icon="machine"></span>Máy &amp; License<span class="count" id="count-machines">0</span></button>
+          <button class="tab-button" data-tab="settings"><span data-icon="settings"></span>Cấu hình</button>
+          <button class="tab-button" data-tab="roles"><span data-icon="shield"></span>Vai trò &amp; Quyền<span class="count" id="count-roles">0</span></button>
+        </nav>
+
+        <main class="content">
+          <!-- ===== Tổng quan ===== -->
+          <section class="tab-content active" id="tab-overview">
+            <div class="tab-header">
+              <div><h2>Dashboard</h2><p>Tình hình kênh, sản lượng và những gì cần xử lý</p></div>
+              <button class="btn btn-secondary" id="refresh-btn"><span data-icon="refresh"></span>Làm mới</button>
+            </div>
+
+            <div id="dash-root"></div>
+
+            <div class="tab-header" id="admin-stats-head" style="margin-top:var(--space-2xl)">
+              <div><h2 style="font-size:17px">Người dùng &amp; license</h2><p>Số liệu quản trị hệ thống</p></div>
+            </div>
+
+            <div class="stats">
+              <div class="card stat"><div class="stat-icon orange"><span data-icon="users"></span></div><div><div class="stat-value" id="s-users">0</div><div class="stat-label">Tổng người dùng</div></div></div>
+              <div class="card stat"><div class="stat-icon green"><span data-icon="checkCircle"></span></div><div><div class="stat-value" id="s-active-users">0</div><div class="stat-label">Người dùng đang hoạt động</div></div></div>
+              <div class="card stat"><div class="stat-icon purple"><span data-icon="machine"></span></div><div><div class="stat-value" id="s-machines">0</div><div class="stat-label">Tổng máy</div></div></div>
+              <div class="card stat"><div class="stat-icon green"><span data-icon="shield"></span></div><div><div class="stat-value" id="s-active-machines">0</div><div class="stat-label">License đang active</div></div></div>
+              <div class="card stat"><div class="stat-icon yellow"><span data-icon="alert"></span></div><div><div class="stat-value" id="s-unassigned">0</div><div class="stat-label">Máy chưa gán user</div></div></div>
+            </div>
+
+            <div class="panel-grid">
+              <div class="card"><div class="panel-title">Người dùng mới nhất</div><div id="recent-users"></div></div>
+              <div class="card"><div class="panel-title">Máy mới thêm</div><div id="recent-machines"></div></div>
+            </div>
+          </section>
+
+          <!-- ===== Giám sát ===== -->
+          <section class="tab-content" id="tab-monitor">
+            <div class="tab-header"><div><h2>Giám sát</h2><p>Máy, kênh, cảnh báo và proxy của toàn hệ thống. Chỉ xem, không điều khiển.</p></div></div>
+            <div id="monitor-root"></div>
+          </section>
+
+          <!-- ===== Người dùng ===== -->
+          <section class="tab-content" id="tab-users">
+            <div class="tab-header">
+              <div><h2>Người dùng</h2><p>Tạo tài khoản, phân quyền và khóa/mở khóa</p></div>
+              <button class="btn btn-primary" id="add-user-btn"><span data-icon="plus"></span>Thêm người dùng</button>
+            </div>
+            <div class="toolbar">
+              <div class="input-wrap search"><span class="in-ico" data-icon="search"></span><input type="text" id="search-users" placeholder="Tìm theo tên, username, email..." /></div>
+              <select id="filter-role"><option value="">Mọi vai trò</option><option value="admin">Admin</option><option value="user">User</option></select>
+            </div>
+            <div class="card table-wrap">
+              <table>
+                <thead><tr><th>Người dùng</th><th>Vai trò</th><th>Trạng thái</th><th>Máy</th><th class="hide-sm">Ngày tạo</th><th></th></tr></thead>
+                <tbody id="users-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- ===== Máy ===== -->
+          <section class="tab-content" id="tab-machines">
+            <div class="tab-header">
+              <div><h2>Máy &amp; License</h2><p>Cấp license theo Machine ID và gán máy cho người dùng</p></div>
+              <button class="btn btn-primary" id="add-machine-btn"><span data-icon="plus"></span>Thêm máy</button>
+            </div>
+            <div class="toolbar">
+              <div class="input-wrap search"><span class="in-ico" data-icon="search"></span><input type="text" id="search-machines" placeholder="Tìm theo Machine ID, ghi chú, chủ máy..." /></div>
+              <select id="filter-owner"></select>
+              <select id="filter-status"><option value="">Mọi trạng thái</option><option value="active">Active</option><option value="revoked">Revoked</option></select>
+            </div>
+            <div class="card table-wrap">
+              <table>
+                <thead><tr><th>Machine ID</th><th>Ghi chú</th><th>Chủ máy</th><th>License</th><th>Kết nối app</th><th class="hide-sm">Lần check cuối</th><th></th></tr></thead>
+                <tbody id="machines-body"></tbody>
+              </table>
+            </div>
+          </section>
+          <!-- ===== Cấu hình (mỗi mục là một dòng trong SETTINGS ở phần script) ===== -->
+          <section class="tab-content" id="tab-settings">
+            <div class="tab-header"><div><h2>Cấu hình</h2><p>Các kết nối và thiết lập dùng chung cho cả hệ thống</p></div></div>
+            <div class="seg settings-nav" id="settings-nav" role="tablist" aria-label="Mục cấu hình"></div>
+            <div id="settings-body"></div>
+          </section>
+          <!-- ===== Vai trò & quyền ===== -->
+          <section class="tab-content" id="tab-roles">
+            <div class="tab-header">
+              <div><h2>Vai trò &amp; Quyền</h2><p>Tạo vai trò mới và chọn quyền cho từng vai trò. Thay đổi có hiệu lực ngay.</p></div>
+              <button class="btn btn-primary" id="add-role-btn"><span data-icon="plus"></span>Thêm vai trò</button>
+            </div>
+            <div class="card table-wrap">
+              <table>
+                <thead><tr><th>Vai trò</th><th>Quyền hạn</th><th>Người dùng</th><th></th></tr></thead>
+                <tbody id="roles-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- ===== Modal: người dùng ===== -->
+    <div class="modal" id="user-modal">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="user-modal-title">
+        <div class="modal-header">
+          <div class="modal-icon"><span data-icon="user"></span></div>
+          <div class="modal-titles"><h3 id="user-modal-title">Thêm người dùng</h3><p id="user-modal-sub">Tạo tài khoản đăng nhập mới</p></div>
+          <button class="modal-close" data-close="user-modal" aria-label="Đóng"><span data-icon="x"></span></button>
+        </div>
+        <form id="user-form" autocomplete="off">
+          <div class="modal-body">
+            <input type="hidden" id="u-id" />
+            <div class="form-group">
+              <label for="u-username">Tên đăng nhập</label>
+              <input type="text" id="u-username" placeholder="vd: nguyenvana" required />
+            </div>
+            <div class="form-group">
+              <label for="u-password">Mật khẩu <span class="hint" id="u-pass-hint">(tối thiểu 6 ký tự)</span></label>
+              <input type="password" id="u-password" placeholder="Nhập mật khẩu" autocomplete="new-password" />
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label for="u-display">Tên hiển thị</label><input type="text" id="u-display" placeholder="Nguyễn Văn A" /></div>
+              <div class="form-group"><label for="u-email">Email</label><input type="email" id="u-email" placeholder="email@example.com" /></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label for="u-role">Vai trò</label><select id="u-role"></select></div>
+              <div class="form-group" id="u-status-wrap"><label for="u-status">Trạng thái</label><select id="u-status"><option value="active">Hoạt động</option><option value="disabled">Đã khóa</option></select></div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-close="user-modal">Hủy</button>
+            <button type="submit" class="btn btn-primary" id="user-save">Lưu</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ===== Modal: máy ===== -->
+    <div class="modal" id="machine-modal">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="machine-modal-title">
+        <div class="modal-header">
+          <div class="modal-icon"><span data-icon="machine"></span></div>
+          <div class="modal-titles"><h3 id="machine-modal-title">Thêm máy</h3><p id="machine-modal-sub">Cấp license cho một Machine ID</p></div>
+          <button class="modal-close" data-close="machine-modal" aria-label="Đóng"><span data-icon="x"></span></button>
+        </div>
+        <form id="machine-form" autocomplete="off">
+          <div class="modal-body">
+            <input type="hidden" id="m-orig" />
+            <div class="form-group">
+              <label for="m-id">Machine ID</label>
+              <input type="text" id="m-id" class="mono" placeholder="Dán Machine ID từ app VidMaster" required />
+            </div>
+            <div class="form-group">
+              <label for="m-note">Ghi chú</label>
+              <input type="text" id="m-note" placeholder="vd: PC văn phòng, VPS số 3..." />
+            </div>
+            <div class="form-group">
+              <label for="m-user">Gán cho người dùng</label>
+              <select id="m-user"></select>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-close="machine-modal">Hủy</button>
+            <button type="submit" class="btn btn-primary" id="machine-save">Lưu</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ===== Modal: vai trò ===== -->
+    <div class="modal" id="role-modal">
+      <div class="modal-content wide" role="dialog" aria-modal="true" aria-labelledby="role-modal-title">
+        <div class="modal-header">
+          <div class="modal-icon"><span data-icon="shield"></span></div>
+          <div class="modal-titles"><h3 id="role-modal-title">Thêm vai trò</h3><p id="role-modal-sub">Đặt tên và chọn các quyền được phép</p></div>
+          <button class="modal-close" data-close="role-modal" aria-label="Đóng"><span data-icon="x"></span></button>
+        </div>
+        <form id="role-form" autocomplete="off">
+          <div class="modal-body">
+            <input type="hidden" id="r-orig" />
+            <div class="form-row">
+              <div class="form-group"><label for="r-label">Tên hiển thị</label><input type="text" id="r-label" placeholder="vd: Hỗ trợ khách hàng" required /></div>
+              <div class="form-group"><label for="r-name">Mã vai trò <span class="hint" id="r-name-hint">(a-z, 0-9, - _)</span></label><input type="text" id="r-name" class="mono" placeholder="vd: support" required /></div>
+            </div>
+            <div class="form-group"><label for="r-desc">Mô tả</label><input type="text" id="r-desc" placeholder="Vai trò này dùng để làm gì" /></div>
+            <div id="r-notice"></div>
+            <div class="perm-toolbar"><h4>Quyền hạn</h4><span class="count" id="r-count"></span></div>
+            <div id="r-perms"></div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-close="role-modal">Đóng</button>
+            <button type="submit" class="btn btn-primary" id="role-save">Lưu vai trò</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script src="/js/ui.js"></script>
+    <script src="/js/charts.js"></script>
+    <script src="/js/dashboard-view.js"></script>
+    <script src="/js/monitor.js"></script>
+    <script src="/js/providers-view.js"></script>
+    <script src="/js/notifications.js"></script>
+    <script src="/js/telegram-view.js"></script>
+    <script>
+      // ---------- Guard ----------
+      let me = Auth.user();
+      if (!Auth.token()) location.replace("/login.html");
+      const can = (p) => (me.permissions || []).includes(p);
+
+      hydrateIcons();
+      const $ = (id) => document.getElementById(id);
+      UserMenu.mount($("user-menu"), me);
+      $("menu-btn").innerHTML = icon("menu");
+      $("menu-btn").onclick = () => $("sidebar").classList.toggle("open");
+
+      document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => closeModal(b.dataset.close)));
+
+      // ---------- Tabs ----------
+      function switchTab(name) {
+        document.querySelectorAll(".tab-button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+        document.querySelectorAll(".tab-content").forEach((s) => s.classList.toggle("active", s.id === "tab-" + name));
+        $("sidebar").classList.remove("open");
+        try { sessionStorage.setItem("admin_tab", name); } catch {}
+      }
+      document.querySelectorAll(".tab-button").forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
+      try { const t = sessionStorage.getItem("admin_tab"); if (t && $("tab-" + t)) switchTab(t); } catch {}
+
+      // ---------- State ----------
+      let users = [], machines = [], roles = [], catalog = [];
+      let Dashboard = null, Settings = null;
+
+      // ---------- Cấu hình: thêm một mục mới = thêm một dòng vào SETTINGS ----------
+      // can(c): có quyền thấy mục này không. mount(root): dựng nội dung vào root, trả về { reload?, action? }.
+      const SETTINGS = [
+        { id: "providers", label: "Nhà cung cấp proxy", sub: "Kết nối API để ngày hết hạn proxy tự cập nhật", icon: "globe", can: (c) => c("providers:manage"),
+          mount: (root) => { const v = ProvidersView.mount(root, { can }); return { reload: v.reload, action: { label: "Thêm nhà cung cấp", icon: "plus", run: () => v.add() } }; } },
+        { id: "telegram", label: "Thông báo Telegram", sub: "Bot dùng chung để gửi cảnh báo", icon: "bell", can: (c) => c("telegram:manage"),
+          mount: (root) => TelegramView.mountAdmin(root) },
+      ];
+      const SET_KEY = "settings_section";
+      function mountSettings() {
+        const items = SETTINGS.filter((s) => s.can(can));
+        const nav = $("settings-nav"), body = $("settings-body");
+        const inst = new Map(); // id -> { root, api }
+        let cur = null;
+        nav.innerHTML = items.map((s) => `<button type="button" role="tab" data-s="${s.id}">${icon(s.icon)}${esc(s.label)}</button>`).join("");
+        nav.classList.toggle("hidden", items.length < 2); // chỉ một mục thì không cần thanh chuyển
+        function show(id) {
+          const s = items.find((x) => x.id === id) || items[0];
+          if (!s) return;
+          cur = s.id;
+          try { sessionStorage.setItem(SET_KEY, cur); } catch {}
+          nav.querySelectorAll("[data-s]").forEach((b) => { const on = b.dataset.s === cur; b.classList.toggle("active", on); b.setAttribute("aria-selected", String(on)); });
+          for (const [k, v] of inst) v.root.classList.toggle("hidden", k !== cur);
+          if (!inst.has(cur)) { // chỉ dựng khi mở lần đầu: không gọi API của mục chưa ai xem
+            const root = document.createElement("div"); body.appendChild(root);
+            inst.set(cur, { root, api: s.mount(root) || {} });
+          } else inst.get(cur).api.reload?.();
+          const act = inst.get(cur).api.action;
+          const head = document.querySelector("#tab-settings .tab-header");
+          head.querySelector("h2").textContent = items.length > 1 ? "Cấu hình" : s.label;
+          head.querySelector("p").textContent = s.sub;
+          let btn = head.querySelector("#settings-action");
+          if (!btn) { btn = document.createElement("button"); btn.id = "settings-action"; btn.className = "btn btn-primary"; head.appendChild(btn); }
+          btn.classList.toggle("hidden", !act);
+          if (act) { btn.innerHTML = icon(act.icon) + esc(act.label); btn.onclick = act.run; }
+        }
+        nav.addEventListener("click", (e) => { const b = e.target.closest("[data-s]"); if (b) show(b.dataset.s); });
+        let first = null; try { first = sessionStorage.getItem(SET_KEY); } catch {}
+        // Chỉ dựng khi người dùng mở tab Cấu hình, để không gọi API thừa lúc vào trang
+        document.querySelector('[data-tab="settings"]').addEventListener("click", () => show(cur || first));
+        return { ready: () => { if ($("tab-settings").classList.contains("active")) show(cur || first); } };
+      }
+
+      async function loadAll(showToast = false) {
+        try {
+          const [rawStats, u, m, rr] = await Promise.all([
+            can("stats:read") ? api("/api/admin/stats") : null,
+            can("users:read") ? api("/api/admin/users") : [],
+            can("machines:read") ? api("/api/admin/machines") : [],
+            can("roles:read") || can("users:read") ? api("/api/admin/roles") : { roles: [], catalog: [] },
+          ]);
+          const stats = rawStats || { totalUsers: "—", activeUsers: "—", totalMachines: "—", activeMachines: "—", unassignedMachines: "—" };
+          roles = rr.roles; catalog = rr.catalog;
+          users = u; machines = m;
+          $("s-users").textContent = stats.totalUsers;
+          $("s-active-users").textContent = stats.activeUsers;
+          $("s-machines").textContent = stats.totalMachines;
+          $("s-active-machines").textContent = stats.activeMachines;
+          $("s-unassigned").textContent = stats.unassignedMachines;
+          $("count-users").textContent = users.length;
+          $("count-machines").textContent = machines.length;
+          $("count-roles").textContent = roles.length;
+          fillOwnerSelects();
+          fillRoleSelect(); renderUsers(); renderMachines(); renderRecent(); renderRoles();
+          if (showToast) toast("Đã làm mới dữ liệu");
+        } catch (e) { toast(e.message, "error"); }
+      }
+      $("refresh-btn").onclick = () => { loadAll(true); Dashboard?.reload(); };
+
+      function fillOwnerSelects() {
+        const opts = users.filter((u) => u.status === "active").map((u) => `<option value="${u.id}">${esc(u.display_name || u.username)} (@${esc(u.username)})</option>`).join("");
+        const cur = $("filter-owner").value;
+        $("filter-owner").innerHTML = `<option value="">Mọi chủ máy</option><option value="none">Chưa gán</option>${opts}`;
+        $("filter-owner").value = cur;
+        $("m-user").innerHTML = `<option value="">— Chưa gán —</option>${opts}`;
+      }
+
+      // ---------- Render ----------
+      const empty = (iconName, title, text, cols) =>
+        `<tr><td colspan="${cols}"><div class="empty">${icon(iconName)}<strong>${title}</strong>${text}</div></td></tr>`;
+
+      function renderUsers() {
+        const q = $("search-users").value.toLowerCase().trim();
+        const role = $("filter-role").value;
+        const rows = users.filter((u) =>
+          (!role || u.role === role) &&
+          (!q || [u.username, u.display_name, u.email].some((v) => (v || "").toLowerCase().includes(q))));
+        $("users-body").innerHTML = rows.length ? rows.map((u) => `
+          <tr>
+            <td><div class="user-cell"><div class="avatar">${esc(initials(u.display_name || u.username))}</div>
+              <div><div class="n">${esc(u.display_name || u.username)}</div><div class="u">@${esc(u.username)}${u.email ? " · " + esc(u.email) : ""}</div></div></div></td>
+            <td><span class="badge plain ${u.role === "admin" ? "badge-purple" : "badge-brand"}">${esc(roleLabel(u.role))}</span></td>
+            <td><span class="badge ${u.status === "active" ? "badge-success" : "badge-danger"}">${u.status === "active" ? "Hoạt động" : "Đã khóa"}</span></td>
+            <td>${u.machine_count || 0}</td>
+            <td class="hide-sm muted">${fmtDate(u.created_at, false)}</td>
+            <td class="actions">
+              <button class="btn-icon warn" data-act="edit-user" data-id="${u.id}" title="Sửa">${icon("edit")}</button>
+              ${u.id !== me.id ? `<button class="btn-icon danger" data-act="del-user" data-id="${u.id}" title="Xóa">${icon("trash")}</button>` : ""}
+            </td>
+          </tr>`).join("") : empty("users", "Không có người dùng", "Thử đổi từ khóa hoặc bộ lọc.", 6);
+        gate($("users-body"));
+      }
+
+      function renderMachines() {
+        const q = $("search-machines").value.toLowerCase().trim();
+        const owner = $("filter-owner").value, st = $("filter-status").value;
+        const rows = machines.filter((m) =>
+          (!st || m.status === st) &&
+          (!owner || (owner === "none" ? !m.user_id : String(m.user_id) === owner)) &&
+          (!q || [m.machine_id, m.note, m.owner_username, m.owner_name].some((v) => (v || "").toLowerCase().includes(q))));
+        $("machines-body").innerHTML = rows.length ? rows.map((m) => `
+          <tr>
+            <td><code>${esc(m.machine_id)}</code></td>
+            <td>${m.note ? esc(m.note) : '<span class="muted">—</span>'}</td>
+            <td>${m.user_id ? `<div class="user-cell"><div class="avatar" style="width:26px;height:26px;font-size:11px">${esc(initials(m.owner_name || m.owner_username))}</div><span>${esc(m.owner_name || m.owner_username)}</span></div>` : '<span class="badge plain badge-warning">Chưa gán</span>'}</td>
+            <td><span class="badge ${m.status === "active" ? "badge-success" : "badge-danger"}">${m.status === "active" ? "Active" : "Revoked"}</span></td>
+            <td>${m.online ? '<span class="badge badge-success">Online</span>' : m.has_token ? '<span class="badge badge-danger">Offline</span>' : '<span class="badge plain badge-warning">Chưa kết nối app</span>'}</td>
+            <td class="hide-sm muted">${fmtDate(m.last_check_at)}</td>
+            <td class="actions">
+              ${m.has_token ? `<button class="btn-icon danger" data-act="reset-agent" data-id="${esc(m.machine_id)}" title="Đặt lại kết nối giám sát (dùng khi cài lại app / mất kết nối)">${icon("link")}</button>` : ""}
+              <button class="btn-icon warn" data-act="edit-machine" data-id="${esc(m.machine_id)}" title="Sửa / gán user">${icon("edit")}</button>
+              ${m.status === "active"
+                ? `<button class="btn-icon danger" data-act="revoke" data-id="${esc(m.machine_id)}" title="Thu hồi license">${icon("ban")}</button>`
+                : `<button class="btn-icon ok" data-act="activate" data-id="${esc(m.machine_id)}" title="Kích hoạt lại">${icon("checkCircle")}</button>`}
+              <button class="btn-icon danger" data-act="del-machine" data-id="${esc(m.machine_id)}" title="Xóa">${icon("trash")}</button>
+            </td>
+          </tr>`).join("") : empty("machine", "Không có máy nào", "Thêm máy hoặc đổi bộ lọc.", 7);
+        gate($("machines-body"));
+      }
+
+      function renderRecent() {
+        $("recent-users").innerHTML = users.slice(0, 5).map((u) => `
+          <div class="list-row"><div class="avatar">${esc(initials(u.display_name || u.username))}</div>
+            <div class="grow"><div class="t">${esc(u.display_name || u.username)}</div><div class="s">@${esc(u.username)} · ${u.machine_count || 0} máy</div></div>
+            <span class="badge ${u.status === "active" ? "badge-success" : "badge-danger"}">${u.status === "active" ? "Hoạt động" : "Đã khóa"}</span></div>`).join("")
+          || `<div class="empty"><strong>Chưa có người dùng</strong></div>`;
+        $("recent-machines").innerHTML = machines.slice(0, 5).map((m) => `
+          <div class="list-row"><div class="stat-icon purple" style="width:34px;height:34px">${icon("machine")}</div>
+            <div class="grow"><div class="t mono">${esc(m.machine_id)}</div><div class="s">${esc(m.owner_name || m.owner_username || "Chưa gán")}</div></div>
+            <span class="badge ${m.status === "active" ? "badge-success" : "badge-danger"}">${m.status === "active" ? "Active" : "Revoked"}</span></div>`).join("")
+          || `<div class="empty"><strong>Chưa có máy</strong></div>`;
+      }
+
+      ["search-users"].forEach((id) => $(id).addEventListener("input", renderUsers));
+      $("filter-role").onchange = renderUsers;
+      $("search-machines").addEventListener("input", renderMachines);
+      $("filter-owner").onchange = renderMachines;
+      $("filter-status").onchange = renderMachines;
+
+      // ---------- Modal: user ----------
+      function openUser(u) {
+        $("user-form").reset();
+        $("u-id").value = u?.id || "";
+        $("user-modal-title").textContent = u ? "Sửa người dùng" : "Thêm người dùng";
+        $("user-modal-sub").textContent = u ? "@" + u.username : "Tạo tài khoản đăng nhập mới";
+        $("u-username").value = u?.username || "";
+        $("u-username").disabled = !!u;
+        $("u-display").value = u?.display_name || "";
+        $("u-email").value = u?.email || "";
+        $("u-role").value = u?.role || "user";
+        $("u-status").value = u?.status || "active";
+        $("u-status-wrap").classList.toggle("hidden", !u);
+        $("u-pass-hint").textContent = u ? "(để trống nếu không đổi)" : "(tối thiểu 6 ký tự)";
+        $("u-password").required = !u;
+        openModal("user-modal");
+      }
+      $("add-user-btn").onclick = () => openUser();
+
+      $("user-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const id = $("u-id").value;
+        const body = {
+          displayName: $("u-display").value.trim(),
+          email: $("u-email").value.trim(),
+          role: $("u-role").value,
+        };
+        const pw = $("u-password").value;
+        if (!id) body.username = $("u-username").value.trim();
+        if (pw) body.password = pw;
+        if (id) body.status = $("u-status").value;
+        if (!id && pw.length < 6) return toast("Mật khẩu tối thiểu 6 ký tự", "error");
+        if (id && pw && pw.length < 6) return toast("Mật khẩu tối thiểu 6 ký tự", "error");
+
+        const btn = $("user-save"); btn.disabled = true;
+        try {
+          await api(id ? `/api/admin/users/${id}` : "/api/admin/users", { method: id ? "PUT" : "POST", body: JSON.stringify(body) });
+          closeModal("user-modal");
+          toast(id ? "Đã cập nhật người dùng" : "Đã tạo người dùng mới");
+          loadAll();
+        } catch (err) { toast(err.message, "error"); }
+        finally { btn.disabled = false; }
+      });
+
+      // ---------- Modal: machine ----------
+      function openMachine(m) {
+        $("machine-form").reset();
+        $("m-orig").value = m?.machine_id || "";
+        $("machine-modal-title").textContent = m ? "Sửa máy" : "Thêm máy";
+        $("machine-modal-sub").textContent = m ? "Đổi ghi chú hoặc chuyển chủ máy" : "Cấp license cho một Machine ID";
+        $("m-id").value = m?.machine_id || "";
+        $("m-id").disabled = !!m;
+        $("m-note").value = m?.note || "";
+        $("m-user").value = m?.user_id ? String(m.user_id) : "";
+        openModal("machine-modal");
+      }
+      $("add-machine-btn").onclick = () => openMachine();
+
+      $("machine-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const orig = $("m-orig").value;
+        const body = { machineId: $("m-id").value.trim(), note: $("m-note").value.trim(), userId: $("m-user").value || null };
+        const btn = $("machine-save"); btn.disabled = true;
+        try {
+          await api(orig ? "/api/admin/update-machine" : "/api/admin/add-machine", { method: orig ? "PUT" : "POST", body: JSON.stringify(body) });
+          closeModal("machine-modal");
+          toast(orig ? "Đã cập nhật máy" : "Đã thêm máy");
+          loadAll();
+        } catch (err) { toast(err.message, "error"); }
+        finally { btn.disabled = false; }
+      });
+
+      // ---------- Hành động trong bảng ----------
+      document.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-act]");
+        if (!b) return;
+        const id = b.dataset.id, act = b.dataset.act;
+        try {
+          if (act === "edit-user") return openUser(users.find((u) => String(u.id) === id));
+          if (act === "edit-machine") return openMachine(machines.find((m) => m.machine_id === id));
+
+          if (act === "reset-agent") {
+            if (!(await confirmDialog({ title: "Đặt lại kết nối?", message: `Máy <code>${esc(id)}</code> sẽ bị ngắt và <strong>tự đăng ký lại</strong> lần mở app tiếp theo. Dùng khi máy cài lại app hoặc kết nối bị kẹt. Dữ liệu đã gửi vẫn được giữ.`, confirmText: "Đặt lại", danger: false, iconName: "link" }))) return;
+            await api("/api/admin/machines/reset-agent", { method: "POST", body: JSON.stringify({ machineId: id }) });
+            toast("Đã đặt lại kết nối");
+            return loadAll();
+          }
+          if (act === "del-user") {
+            const u = users.find((x) => String(x.id) === id);
+            if (!(await confirmDialog({ title: "Xóa người dùng?", message: `Tài khoản <strong>@${esc(u.username)}</strong> sẽ bị xóa vĩnh viễn. Các máy của họ sẽ chuyển về trạng thái <strong>chưa gán</strong>.`, confirmText: "Xóa", iconName: "trash" }))) return;
+            await api(`/api/admin/users/${id}`, { method: "DELETE" });
+            toast("Đã xóa người dùng");
+          } else if (act === "revoke") {
+            if (!(await confirmDialog({ title: "Thu hồi license?", message: `Máy <code>${esc(id)}</code> sẽ không thể chạy VidMaster cho tới khi được kích hoạt lại.`, confirmText: "Thu hồi", iconName: "ban" }))) return;
+            await api("/api/admin/revoke", { method: "POST", body: JSON.stringify({ machineId: id }) });
+            toast("Đã thu hồi license");
+          } else if (act === "activate") {
+            await api("/api/admin/activate", { method: "POST", body: JSON.stringify({ machineId: id }) });
+            toast("Đã kích hoạt license");
+          } else if (act === "del-machine") {
+            if (!(await confirmDialog({ title: "Xóa máy?", message: `Máy <code>${esc(id)}</code> sẽ bị xóa khỏi hệ thống. Hành động này không hoàn tác được.`, confirmText: "Xóa", iconName: "trash" }))) return;
+            await api("/api/admin/delete-machine", { method: "DELETE", body: JSON.stringify({ machineId: id }) });
+            toast("Đã xóa máy");
+          } else return;
+          loadAll();
+        } catch (err) { toast(err.message, "error"); }
+      });
+
+      // ---------- Phân quyền giao diện ----------
+      // Server mới là nơi chặn thật sự; ở đây chỉ ẩn nút người dùng không có quyền dùng.
+      const ACT_PERM = { "reset-agent": "machines:token", "edit-user": "users:update", "del-user": "users:delete", "edit-machine": "machines:update", revoke: "machines:revoke", activate: "machines:activate", "del-machine": "machines:delete", "del-role": "roles:delete" };
+      function gate(root) {
+        root.querySelectorAll("[data-act]").forEach((b) => { const p = ACT_PERM[b.dataset.act]; if (p && !can(p)) b.remove(); });
+      }
+
+      // ---------- Vai trò ----------
+      const roleLabel = (n) => roles.find((r) => r.name === n)?.label || n;
+
+      function fillRoleSelect() {
+        const mine = new Set(me.permissions || []);
+        const cur = $("u-role").value;
+        // Không cho gán vai trò có quyền vượt quá quyền của chính mình (server cũng chặn)
+        $("u-role").innerHTML = roles.map((r) => {
+          const ok = r.permissions.every((p) => mine.has(p));
+          return `<option value="${esc(r.name)}" ${ok ? "" : "disabled"}>${esc(r.label)}${ok ? "" : " (quyền cao hơn bạn)"}</option>`;
+        }).join("");
+        if (cur) $("u-role").value = cur;
+        const f = $("filter-role").value;
+        $("filter-role").innerHTML = `<option value="">Mọi vai trò</option>` + roles.map((r) => `<option value="${esc(r.name)}">${esc(r.label)}</option>`).join("");
+        $("filter-role").value = f;
+      }
+
+      function renderRoles() {
+        const label = Object.fromEntries(catalog.map((p) => [p.key, p.label]));
+        $("roles-body").innerHTML = roles.length ? roles.map((r) => {
+          const chips = r.locked
+            ? '<span class="badge plain badge-purple">Toàn quyền</span>'
+            : r.permissions.length
+              ? `<div class="perm-chips">${r.permissions.slice(0, 4).map((p) => `<span class="perm-chip">${esc(label[p] || p)}</span>`).join("")}${r.permissions.length > 4 ? `<span class="perm-chip">+${r.permissions.length - 4}</span>` : ""}</div>`
+              : '<span class="muted">Không có quyền nào</span>';
+          const ro = r.locked || !can("roles:update");
+          return `<tr>
+            <td><div style="font-weight:500">${esc(r.label)}${r.is_system ? ' <span class="badge plain badge-brand" style="margin-left:6px">Hệ thống</span>' : ""}</div>
+              <div class="mono muted">${esc(r.name)}</div>
+              ${r.description ? `<div class="muted" style="font-size:11px;margin-top:2px">${esc(r.description)}</div>` : ""}</td>
+            <td>${chips}</td>
+            <td>${r.user_count}</td>
+            <td class="actions">
+              <button class="btn-icon ${ro ? "" : "warn"}" data-act="edit-role" data-id="${esc(r.name)}" title="${ro ? "Xem quyền" : "Sửa quyền"}">${icon(ro ? "eye" : "edit")}</button>
+              ${r.is_system ? "" : `<button class="btn-icon danger" data-act="del-role" data-id="${esc(r.name)}" title="Xóa vai trò">${icon("trash")}</button>`}
+            </td></tr>`;
+        }).join("") : empty("shield", "Chưa có vai trò", "", 4);
+        gate($("roles-body"));
+      }
+
+      function renderPerms(selected, readOnly) {
+        const mine = new Set(me.permissions || []);
+        const groups = {};
+        catalog.forEach((p) => (groups[p.group] ||= []).push(p));
+        $("r-perms").innerHTML = Object.entries(groups).map(([g, items]) => `
+          <div class="perm-group">
+            <div class="perm-group-head"><span>${esc(g)}</span>${readOnly ? "" : `<button type="button" data-grp>Chọn tất cả</button>`}</div>
+            ${items.map((p) => {
+              const has = selected.has(p.key);
+              const off = readOnly || (!has && !mine.has(p.key)); // không thêm được quyền mà mình không có
+              return `<label class="perm-item ${off ? "off" : ""}" ${!readOnly && off ? 'title="Bạn không có quyền này nên không thể trao cho người khác"' : ""}>
+                <input type="checkbox" data-perm="${esc(p.key)}" ${has ? "checked" : ""} ${off ? "disabled" : ""} />
+                <span>${esc(p.label)}</span><span class="k">${esc(p.key)}</span></label>`;
+            }).join("")}
+          </div>`).join("");
+        updatePermCount();
+      }
+      function updatePermCount() {
+        const all = document.querySelectorAll("#r-perms input[data-perm]");
+        const on = document.querySelectorAll("#r-perms input[data-perm]:checked");
+        $("r-count").textContent = `${on.length}/${all.length} quyền`;
+      }
+      $("r-perms").addEventListener("change", updatePermCount);
+      $("r-perms").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-grp]");
+        if (!b) return;
+        const boxes = [...b.closest(".perm-group").querySelectorAll("input[data-perm]:not(:disabled)")];
+        const allOn = boxes.every((x) => x.checked);
+        boxes.forEach((x) => (x.checked = !allOn));
+        updatePermCount();
+      });
+
+      const slug = (s) => s.replace(/[đĐ]/g, "d").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+      $("r-label").addEventListener("input", () => { if (!$("r-orig").value && !$("r-name").dataset.touched) $("r-name").value = slug($("r-label").value); });
+      $("r-name").addEventListener("input", () => { $("r-name").dataset.touched = "1"; });
+
+      function openRole(r) {
+        $("role-form").reset();
+        delete $("r-name").dataset.touched;
+        const ro = r ? r.locked || !can("roles:update") : !can("roles:create");
+        $("r-orig").value = r?.name || "";
+        $("role-modal-title").textContent = r ? (ro ? "Quyền của vai trò" : "Sửa vai trò") : "Thêm vai trò";
+        $("role-modal-sub").textContent = r ? r.label : "Đặt tên và chọn các quyền được phép";
+        $("r-name").value = r?.name || "";
+        $("r-name").disabled = !!r || ro;
+        $("r-name-hint").textContent = r ? "(không đổi được)" : "(a-z, 0-9, - _)";
+        $("r-label").value = r?.label || "";
+        $("r-desc").value = r?.description || "";
+        $("r-label").disabled = ro;
+        $("r-desc").disabled = ro;
+        $("r-notice").innerHTML = r?.locked
+          ? `<div class="notice">${icon("shield")}<div>Vai trò <strong>Admin</strong> luôn có toàn quyền và không thể chỉnh sửa, để không ai tự khóa mình ra khỏi hệ thống.</div></div>`
+          : r && !can("roles:update") ? `<div class="notice">${icon("alert")}<div>Bạn chỉ có quyền xem vai trò này.</div></div>`
+          : r?.is_system ? `<div class="notice">${icon("shield")}<div>Đây là vai trò hệ thống: sửa được quyền nhưng không xóa được.</div></div>` : "";
+        renderPerms(new Set(r ? r.permissions : []), ro);
+        $("role-save").classList.toggle("hidden", ro);
+        openModal("role-modal");
+      }
+      $("add-role-btn").onclick = () => openRole();
+
+      $("role-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const orig = $("r-orig").value;
+        const body = {
+          label: $("r-label").value.trim(),
+          description: $("r-desc").value.trim(),
+          // :checked vẫn lấy cả ô bị disable (quyền sẵn có mà mình không có quyền trao) nên không bị mất quyền
+          permissions: [...document.querySelectorAll("#r-perms input[data-perm]:checked")].map((i) => i.dataset.perm),
+        };
+        if (!orig) body.name = $("r-name").value.trim().toLowerCase();
+        const btn = $("role-save"); btn.disabled = true;
+        try {
+          await api(orig ? `/api/admin/roles/${encodeURIComponent(orig)}` : "/api/admin/roles", { method: orig ? "PUT" : "POST", body: JSON.stringify(body) });
+          closeModal("role-modal");
+          toast(orig ? "Đã cập nhật vai trò" : "Đã tạo vai trò mới");
+          loadAll();
+        } catch (err) { toast(err.message, "error"); }
+        finally { btn.disabled = false; }
+      });
+
+      document.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-act]");
+        if (!b) return;
+        const id = b.dataset.id;
+        if (b.dataset.act === "edit-role") return openRole(roles.find((r) => r.name === id));
+        if (b.dataset.act === "del-role") {
+          const r = roles.find((x) => x.name === id);
+          if (!(await confirmDialog({ title: "Xóa vai trò?", message: `Vai trò <strong>${esc(r.label)}</strong> sẽ bị xóa. Chỉ xóa được khi không còn người dùng nào đang dùng nó.`, confirmText: "Xóa", iconName: "trash" }))) return;
+          try { await api(`/api/admin/roles/${encodeURIComponent(id)}`, { method: "DELETE" }); toast("Đã xóa vai trò"); loadAll(); }
+          catch (err) { toast(err.message, "error"); }
+        }
+      });
+
+      // ---------- Khởi động ----------
+      async function init() {
+        // Quyền luôn lấy mới từ server: admin có thể đã đổi quyền của vai trò này sau lần đăng nhập
+        try { me = { ...me, ...(await Auth.refresh()) }; } catch { return; }
+        if (homeFor(me.permissions) !== "/admin.html") return location.replace("/dashboard.html");
+        UserMenu.update(me);
+
+        const vis = { overview: true, monitor: can("monitor:read") || can("monitor:read:own"), users: can("users:read"), machines: can("machines:read"), roles: can("roles:read"), settings: SETTINGS.some((s) => s.can(can)) };
+        document.querySelectorAll(".tab-button").forEach((b) => b.classList.toggle("hidden", !vis[b.dataset.tab]));
+        $("add-user-btn").classList.toggle("hidden", !can("users:create"));
+        $("add-machine-btn").classList.toggle("hidden", !can("machines:create"));
+        $("add-role-btn").classList.toggle("hidden", !can("roles:create"));
+        if (vis.settings) Settings = mountSettings();
+        const cur = document.querySelector(".tab-button.active")?.dataset.tab;
+        if (!vis[cur]) switchTab("overview");
+        Settings?.ready();
+
+        $("dash-root").classList.toggle("hidden", !vis.monitor);
+        if (vis.monitor) {
+          const openMachine = (id) => { switchTab("monitor"); window.__mon?.openMachine(id); };
+          Dashboard = DashboardView.mount($("dash-root"), { onOpenMachine: openMachine, onOpenMonitor: () => switchTab("monitor") });
+          const mon = Monitor.mount($("monitor-root"), {
+            can,
+            onAlertCount: (c) => { const el = $("count-monitor"); el.textContent = c; el.classList.toggle("hidden", !c); },
+          });
+          window.__mon = mon;
+          Notifications.mount($("notif-bell"), {
+            // Bấm "Xem trong Giám sát" trên thông báo: sang tab Giám sát và mở đúng máy
+            onOpenMonitor: (it) => { switchTab("monitor"); const id = it.machine_id || it.machineId; if (id) mon.openMachine(id); },
+          });
+        }
+        await loadAll();
+      }
+      init();
+    </script>
+  </body>
+</html>
