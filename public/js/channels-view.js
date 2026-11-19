@@ -136,6 +136,7 @@
           <td class="hide-sm">${mach ? esc(machineName(mach)) : '<span class="badge plain badge-warning">Chưa gán</span>'}</td>
           <td class="actions">
             <button type="button" class="btn-icon warn" data-act="edit" data-id="${c.id}" title="Sửa" aria-label="Sửa ${esc(c.name)}">${icon("edit")}</button>
+            <button type="button" class="btn-icon" data-act="videos" data-id="${c.id}" title="Danh sách video" aria-label="Danh sách video của ${esc(c.name)}">${icon("film")}</button>
             <button type="button" class="btn-icon ok" data-act="clone" data-id="${c.id}" title="Nhân bản" aria-label="Nhân bản ${esc(c.name)}">${icon("copy")}</button>
             <button type="button" class="btn-icon danger" data-act="del" data-id="${c.id}" title="Xóa" aria-label="Xóa ${esc(c.name)}">${icon("trash")}</button>
           </td></tr>`;
@@ -341,13 +342,154 @@
         } catch (err) { toast(err.message, "error"); }
       }
 
+      // ---------------------------------------------------------------- Danh sách video của kênh
+      const VF = [["all", "Tất cả"], ["new", "Chưa làm"], ["downloaded", "Đã tải"], ["done", "Đã render"], ["todo", "Chờ upload"], ["scheduled", "Đã lên lịch"], ["upload-error", "Lỗi upload"], ["waiting", "Đang chờ"], ["failed", "Lỗi tải/render"], ["skipped", "Bỏ qua"]];
+      function vidState(v) {
+        const b = v.status || "", c = v.uploadStatus || "";
+        if (c.startsWith("✅")) return ["Đã lên lịch", "badge-success"];
+        if (c.startsWith("❌")) return ["Lỗi upload", "badge-danger"];
+        if (c.startsWith("⏳")) return ["Đang upload", "badge-brand"];
+        if (c.startsWith("⏸")) return ["Đang chờ", "badge-warning"];
+        if (b.startsWith("bỏ qua")) return ["Bỏ qua", "badge-danger"];
+        if (b.startsWith("lỗi")) return ["Lỗi", "badge-danger"];
+        if (b === "done") return ["Chờ upload", "badge-brand"];
+        if (b === "đã tải") return ["Đã tải", ""];
+        return ["Chưa làm", ""];
+      }
+      function openVideos(c) {
+        const vs = { f: "all", q: "", page: 0, per: 100, sel: new Set(), data: null, busy: false };
+        const m = showModal("cv-vid", {
+          title: `Video của ${c.name}`, sub: "Danh sách video nguồn và trạng thái từng video (thay cho tab của kênh trong Sheet)", iconName: "film",
+          body: `<div id="vv-sum" class="vv-sum"></div>
+            <div class="toolbar vv-bar"><div class="search"><input type="text" id="vv-q" placeholder="Tìm trong danh sách…" aria-label="Tìm video" autocomplete="off" /></div>
+              <select id="vv-f" aria-label="Lọc trạng thái">${VF.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></div>
+            <div class="vv-acts">
+              <button type="button" class="btn btn-secondary btn-sm" id="vv-add">${icon("plus")}Dán danh sách</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="vv-imp">${icon("upload")}Nhập từ Excel</button>
+              <span class="vv-sp"></span>
+              <button type="button" class="btn btn-secondary btn-sm" data-vact="reset" title="Xóa trạng thái để làm lại từ đầu">Làm lại</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-vact="retry-upload" title="Đăng lại các video lỗi upload">Đăng lại</button>
+              <button type="button" class="btn btn-danger btn-sm" data-vact="delete">${icon("trash")}Xóa</button>
+            </div>
+            <div id="vv-scope" class="vv-scope muted"></div>
+            <div class="cv-tbl vv-tbl"><table><thead><tr><th class="cv-c-sel"><input type="checkbox" id="vv-all" aria-label="Chọn cả trang" /></th><th>Video</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead><tbody id="vv-body"></tbody></table></div>
+            <div class="vv-pager"><button type="button" class="btn btn-secondary btn-sm" id="vv-prev">Trước</button><span id="vv-pg" class="muted"></span><button type="button" class="btn btn-secondary btn-sm" id="vv-next">Sau</button></div>
+            <div id="vv-panel"></div>`,
+          footer: `<button type="button" class="btn btn-secondary" data-cancel>Đóng</button>`,
+        });
+        const body = m.querySelector("#vv-body"), panel = m.querySelector("#vv-panel");
+        const filterKey = () => vs.f;
+        function paint() {
+          const d = vs.data; if (!d) return;
+          const s = d.summary;
+          m.querySelector("#vv-sum").innerHTML = [["Tổng", s.total], ["Chưa làm", s.new], ["Chờ upload", s.todo], ["Đã lên lịch", s.scheduled], ["Lỗi upload", s["upload-error"]], ["Lỗi tải/render", s.failed], ["Bỏ qua", s.skipped]]
+            .map(([t, n]) => `<span class="vv-pill"><b>${n}</b>${t}</span>`).join("");
+          body.innerHTML = d.items.length ? d.items.map((v) => { const [t, cls] = vidState(v); const det = [v.status && v.status !== "done" && v.status !== "đã tải" ? v.status : "", v.uploadStatus].filter(Boolean).join(" · ");
+            return `<tr><td class="cv-c-sel"><input type="checkbox" class="vv-sel" data-id="${v.id}"${vs.sel.has(v.id) ? " checked" : ""} aria-label="Chọn video" /></td><td class="vv-url" title="${esc(v.url)}">${esc(v.url)}</td><td><span class="badge plain ${cls}">${t}</span></td><td class="vv-det" title="${esc(det)}">${esc(det)}</td></tr>`; }).join("")
+            : `<tr><td colspan="4"><div class="empty small">${icon("film")}<strong>${s.total ? "Không có video phù hợp" : "Chưa có video nào"}</strong>${s.total ? "Thử đổi bộ lọc." : "Bấm “Dán danh sách” hoặc “Nhập từ Excel” để thêm video nguồn."}</div></td></tr>`;
+          const pages = Math.max(1, Math.ceil(d.total / vs.per));
+          m.querySelector("#vv-pg").textContent = `Trang ${vs.page + 1}/${pages} · ${d.total} video`;
+          m.querySelector("#vv-prev").disabled = vs.page <= 0; m.querySelector("#vv-next").disabled = vs.page + 1 >= pages;
+          const all = m.querySelector("#vv-all"), n = d.items.filter((v) => vs.sel.has(v.id)).length;
+          all.checked = d.items.length > 0 && n === d.items.length; all.indeterminate = n > 0 && n < d.items.length;
+          const scope = vs.sel.size ? `Thao tác áp cho ${vs.sel.size} video đã chọn.` : vs.f === "all" ? "Chưa chọn video: thao tác sẽ áp cho TOÀN BỘ danh sách." : `Chưa chọn video: thao tác áp cho nhóm “${(VF.find((x) => x[0] === vs.f) || [])[1]}” (${d.total} video).`;
+          m.querySelector("#vv-scope").textContent = scope;
+        }
+        async function load() {
+          try {
+            const p = new URLSearchParams({ limit: String(vs.per), offset: String(vs.page * vs.per) });
+            if (vs.f !== "all") p.set("status", vs.f);
+            if (vs.q.trim()) p.set("q", vs.q.trim());
+            vs.data = await api(`/api/channel-configs/${c.id}/videos?${p}`); paint();
+          } catch (e) { toast(e.message, "error"); }
+        }
+        let qt; m.querySelector("#vv-q").oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => { vs.q = e.target.value; vs.page = 0; load(); }, 250); };
+        m.querySelector("#vv-f").onchange = (e) => { vs.f = e.target.value; vs.page = 0; vs.sel.clear(); load(); };
+        m.querySelector("#vv-prev").onclick = () => { vs.page--; load(); };
+        m.querySelector("#vv-next").onclick = () => { vs.page++; load(); };
+        m.addEventListener("change", (e) => {
+          if (e.target.classList.contains("vv-sel")) { const id = Number(e.target.dataset.id); e.target.checked ? vs.sel.add(id) : vs.sel.delete(id); paint(); }
+          if (e.target.id === "vv-all") { vs.data.items.forEach((v) => (e.target.checked ? vs.sel.add(v.id) : vs.sel.delete(v.id))); paint(); }
+        });
+        // Thao tác: có chọn thì áp cho các video đã chọn; không chọn thì áp cho nhóm đang lọc (hỏi lại vì có thể rất nhiều video)
+        m.addEventListener("click", async (e) => {
+          const b = e.target.closest("[data-vact]"); if (!b) return;
+          const action = b.dataset.vact, ids = [...vs.sel];
+          const total = ids.length || vs.data.total;
+          if (!total) return toast("Không có video nào để thao tác", "error");
+          const W = { reset: ["Làm lại từ đầu", "Trạng thái tải, render và upload sẽ bị xóa: app sẽ tải và render lại video này."], "retry-upload": ["Đăng lại", "Chỉ áp cho video đã render mà upload bị lỗi."], delete: ["Xóa khỏi danh sách", "Video bị xóa khỏi danh sách của kênh (không xóa trên YouTube)."] }[action];
+          if (!(await confirmDialog({ title: `${W[0]} ${total} video?`, message: W[1], confirmText: W[0], danger: action !== "retry-upload" }))) return;
+          try {
+            const body = ids.length ? { action, ids } : { action, filter: vs.f };
+            const r = await api(`/api/channel-configs/${c.id}/videos/action`, { method: "POST", body: JSON.stringify(body) });
+            toast(r.changed ? `Đã xử lý ${r.changed} video` : "Không có video nào phù hợp để xử lý"); vs.sel.clear(); await load();
+          } catch (err) { toast(err.message, "error"); }
+        });
+        // Dán danh sách
+        m.querySelector("#vv-add").onclick = () => {
+          panel.innerHTML = `<div class="cv-found"><label for="vv-txt">Mỗi dòng một link YouTube (hoặc tên file nếu kênh dùng video có sẵn trên máy)</label><textarea id="vv-txt" rows="6" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…"></textarea>
+            <div class="vv-row"><button type="button" class="btn btn-primary btn-sm" id="vv-go">Thêm vào danh sách</button><button type="button" class="btn btn-secondary btn-sm" id="vv-x">Hủy</button></div></div>`;
+          panel.querySelector("#vv-x").onclick = () => (panel.innerHTML = "");
+          panel.querySelector("#vv-go").onclick = async () => {
+            const text = panel.querySelector("#vv-txt").value; if (!text.trim()) return toast("Chưa nhập gì", "error");
+            const btn = panel.querySelector("#vv-go"); busyBtn(btn, true, "Đang thêm…");
+            try { const r = await api(`/api/channel-configs/${c.id}/videos`, { method: "POST", body: JSON.stringify({ text }) });
+              toast(`Đã thêm ${r.added} video${r.existing ? `, ${r.existing} đã có` : ""}${r.duplicateInList ? `, ${r.duplicateInList} trùng trong danh sách` : ""}`); panel.innerHTML = ""; vs.page = 0; await load(); }
+            catch (err) { toast(err.message, "error"); } finally { busyBtn(btn, false); }
+          };
+          panel.querySelector("#vv-txt").focus();
+        };
+        // Nhập từ tab của kênh trong file Excel cũ (cột A url, B trạng thái tải/render, C trạng thái upload)
+        m.querySelector("#vv-imp").onclick = () => {
+          panel.innerHTML = `<div class="cv-found"><div class="cv-drop" id="vi-drop" tabindex="0" role="button" aria-label="Chọn file Excel">${icon("upload")}<div><strong>Chọn file Excel của kênh</strong><span>Lấy tab trùng tên “${esc(c.name)}” (cột A: link, B/C: trạng thái)</span></div><input type="file" id="vi-file" accept=".xlsx,.xls,.csv" hidden /></div>
+            <div id="vi-opt" class="hidden"><div class="form-group"><label for="vi-sheet">Tab</label><select id="vi-sheet"></select></div>
+              <label class="cv-chk"><input type="checkbox" id="vi-st" checked /><span>Giữ trạng thái đã làm (video đã render/đã lên lịch không bị làm lại)</span></label>
+              <div id="vi-info" class="cv-help"></div>
+              <div class="vv-row"><button type="button" class="btn btn-primary btn-sm" id="vi-go">Nhập</button><button type="button" class="btn btn-secondary btn-sm" id="vi-x">Hủy</button></div></div></div>`;
+          const st = { wb: null, rows: [] };
+          const drop = panel.querySelector("#vi-drop"), fi = panel.querySelector("#vi-file");
+          panel.querySelector("#vi-x").onclick = () => (panel.innerHTML = "");
+          const pick = (name) => {
+            const rows = window.XLSX.utils.sheet_to_json(st.wb.Sheets[name], { header: 1, defval: "", raw: false });
+            st.rows = rows.filter((r) => String(r[0] ?? "").trim()).map((r) => [String(r[0]), String(r[1] ?? ""), String(r[2] ?? "")]);
+            panel.querySelector("#vi-info").textContent = `${st.rows.length} dòng trong tab “${name}”`;
+          };
+          const read = async (file) => {
+            if (!file) return;
+            try {
+              const X = await loadXlsx(); st.wb = X.read(await file.arrayBuffer(), { type: "array" });
+              const best = st.wb.SheetNames.find((n) => n.toLowerCase() === c.name.toLowerCase()) || st.wb.SheetNames[0];
+              panel.querySelector("#vi-sheet").innerHTML = st.wb.SheetNames.map((n) => `<option value="${esc(n)}"${n === best ? " selected" : ""}>${esc(n)}</option>`).join("");
+              panel.querySelector("#vi-opt").classList.remove("hidden"); drop.classList.add("done"); drop.querySelector("strong").textContent = file.name; pick(best);
+            } catch (e) { toast("Không đọc được file: " + e.message, "error"); }
+          };
+          drop.onclick = () => fi.click(); fi.onchange = () => read(fi.files[0]);
+          panel.querySelector("#vi-sheet").onchange = (e) => pick(e.target.value);
+          panel.querySelector("#vi-go").onclick = async () => {
+            if (!st.rows.length) return toast("Tab này không có dòng nào", "error");
+            const keep = panel.querySelector("#vi-st").checked;
+            const rows = st.rows.map((r) => (keep ? r : [r[0], "", ""]));
+            const btn = panel.querySelector("#vi-go"); busyBtn(btn, true, "Đang nhập…");
+            try {
+              let added = 0, existing = 0;
+              for (let i = 0; i < rows.length; i += 5000) { // server nhận tối đa 5000 dòng mỗi lần
+                const r = await api(`/api/channel-configs/${c.id}/videos/import`, { method: "POST", body: JSON.stringify({ rows: rows.slice(i, i + 5000) }) });
+                added += r.added; existing += r.existing;
+              }
+              toast(`Đã nhập ${added} video${existing ? `, ${existing} đã có` : ""}`); panel.innerHTML = ""; vs.page = 0; await load();
+            } catch (err) { toast(err.message, "error"); } finally { busyBtn(btn, false); }
+          };
+        };
+        load();
+      }
+
       // ---------------------------------------------------------------- Lịch sử
       async function openHistory() {
         const m = showModal("cv-hist", { title: "Lịch sử thay đổi", sub: "Ai đã sửa gì và lúc nào (lưu 90 ngày)", iconName: "clock", body: `<div class="empty small">${icon("clock")}Đang tải…</div>`, footer: `<button type="button" class="btn btn-secondary" data-cancel>Đóng</button>` });
         try {
           const q = admin && st.fUser ? `?userId=${encodeURIComponent(st.fUser)}` : "";
           const rows = await api("/api/channel-configs/history" + q);
-          const ACT = { create: "Tạo", update: "Sửa", delete: "Xóa", clone: "Nhân bản", import: "Nhập file", "bulk-update": "Sửa hàng loạt", "bulk-delete": "Xóa hàng loạt" };
+          const ACT = { create: "Tạo", update: "Sửa", delete: "Xóa", clone: "Nhân bản", import: "Nhập file", "bulk-update": "Sửa hàng loạt", "bulk-delete": "Xóa hàng loạt", "videos-add": "Thêm video", "videos-import": "Nhập video", "videos-reset": "Làm lại video", "videos-retry-upload": "Đăng lại video", "videos-delete": "Xóa video" };
           m.querySelector(".modal-body").innerHTML = rows.length ? `<div class="cv-hist">${rows.map((r) => `<div class="cv-hrow"><div class="cv-hmeta"><span class="chip">${esc(ACT[r.action] || r.action)}</span><strong>${esc(r.channel_name || "")}</strong><span class="muted">${esc(r.actor_name || "")} · ${esc(fmtDate(r.ts))}</span></div>${r.detail ? `<div class="cv-hdetail">${esc(r.detail)}</div>` : ""}</div>`).join("")}</div>`
             : `<div class="empty small">${icon("clock")}<strong>Chưa có thay đổi nào</strong></div>`;
         } catch (err) { m.querySelector(".modal-body").innerHTML = `<div class="empty small">${icon("alert")}${esc(err.message)}</div>`; }
@@ -480,6 +622,7 @@
         if (b) { const c = byId(Number(b.dataset.id)); if (!c) return;
           if (b.dataset.act === "edit") return openEdit(c);
           if (b.dataset.act === "clone") return openClone(c);
+          if (b.dataset.act === "videos") return openVideos(c);
           if (b.dataset.act === "del") return del(c);
           if (b.dataset.act === "toggle") return toggle(c, b); }
         const bk = e.target.closest("[data-bulk]");

@@ -15,6 +15,12 @@ const createChannels = require("./channels");
 
 const app = express();
 app.use(cors());
+// Các API nhận khối dữ liệu lớn (nhập Excel, danh sách video, ghi trạng thái theo lô) cần giới hạn thân yêu cầu cao hơn mặc định
+// 100KB. Chỉ nâng cho đúng các đường dẫn đó VÀ chỉ khi yêu cầu có kèm Bearer token: kẻ chưa đăng nhập vẫn bị giới hạn 100KB
+// (việc đăng nhập thật sự được kiểm tra ngay sau đó trong từng route).
+const BIG_BODY = /^\/api\/(channel-configs\/(import|\d+\/videos(\/(import|action))?)|app\/(channels\/\d+\/videos|videos\/status))$/;
+const bigJson = express.json({ limit: "12mb" });
+app.use((req, res, next) => (BIG_BODY.test(req.path) && /^Bearer \S+$/.test(req.headers.authorization || "") ? bigJson(req, res, next) : next()));
 app.use(express.json());
 
 // ================== CONFIG ==================

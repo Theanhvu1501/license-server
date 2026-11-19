@@ -74,6 +74,22 @@ textarea:focus { outline: none; border-color: var(--accent-primary); box-shadow:
 .cv-iss .cv-c { color: var(--text-secondary); }
 .cv-iss .cv-w { color: var(--accent-warning); }
 
+/* Danh sách video */
+.vv-sum { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: var(--space-md); }
+.vv-pill { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 11px; border-radius: 16px; background: var(--bg-tertiary); border: 1px solid var(--border-default); font-size: 12px; color: var(--text-secondary); }
+.vv-pill b { color: var(--text-primary); font-variant-numeric: tabular-nums; font-size: 13px; }
+.vv-bar { margin-bottom: var(--space-sm); }
+.vv-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+.vv-sp { flex: 1; }
+.vv-scope { font-size: 12px; margin-bottom: var(--space-sm); }
+.vv-tbl { max-height: 300px; }
+.vv-url { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, Monaco, monospace; }
+.vv-det { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+.vv-pager { display: flex; align-items: center; justify-content: center; gap: var(--space-md); margin-top: var(--space-md); font-size: 12px; }
+.vv-row { display: flex; gap: 8px; margin-top: var(--space-sm); }
+#vv-panel { margin-top: var(--space-md); }
+@media (max-width: 600px) { .vv-url { max-width: 180px; } .vv-det { display: none; } .vv-tbl th:last-child { display: none; } }
+
 /* Lịch sử */
 .cv-hist { display: flex; flex-direction: column; gap: 2px; }
 .cv-hrow { padding: 10px 2px; border-bottom: 1px solid var(--border-default); }

@@ -54,6 +54,15 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       FOREIGN KEY (machine_id) REFERENCES machines(machine_id) ON DELETE SET NULL)`);
     await run("CREATE UNIQUE INDEX IF NOT EXISTS uq_chcfg_name ON channel_configs(user_id, name COLLATE NOCASE)");
     await run("CREATE INDEX IF NOT EXISTS idx_chcfg_machine ON channel_configs(machine_id)");
+    // Danh sách video của kênh + trạng thái (thay cho tab riêng của từng kênh trong Sheet: cột A url, B tải/render, C upload).
+    // Trạng thái là CHUỖI giống hệt Sheet cũ vì runner của app quyết định việc cần làm dựa trên chính các chuỗi đó.
+    // b_at/c_at: mốc thời gian ghi, để bản ghi cũ gửi bù sau khi mất mạng không đè lên thao tác "làm lại" vừa làm trên web.
+    await run(`CREATE TABLE IF NOT EXISTS channel_videos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id INTEGER NOT NULL, url TEXT NOT NULL,
+      status_b TEXT NOT NULL DEFAULT '', status_c TEXT NOT NULL DEFAULT '',
+      b_at INTEGER NOT NULL DEFAULT 0, c_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+      FOREIGN KEY (channel_id) REFERENCES channel_configs(id) ON DELETE CASCADE)`);
+    await run("CREATE UNIQUE INDEX IF NOT EXISTS uq_chvid_url ON channel_videos(channel_id, url)");
     await run(`CREATE TABLE IF NOT EXISTS channel_audit (
       id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id INTEGER, actor_name TEXT,
       owner_id INTEGER, action TEXT NOT NULL, channel_name TEXT, detail TEXT)`);
@@ -456,12 +465,204 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const auth = await verifyAppToken(token);
     if (!auth.ok) return res.status(auth.code).json({ message: "Phiên đăng nhập không hợp lệ", reason: auth.reason });
     const rows = await all("SELECT * FROM channel_configs WHERE user_id = ? AND machine_id = ? ORDER BY name COLLATE NOCASE", [auth.user.id, auth.machine.machine_id]);
-    const channels = rows.map((r) => S.toAppChannel(rowToRec(r)));
+    const channels = rows.map((r) => ({ ...S.toAppChannel(rowToRec(r)), webId: r.id }));
     const revision = crypto.createHash("sha1").update(JSON.stringify(rows.map((r) => [r.id, r.version]))).digest("hex").slice(0, 16);
     res.set("ETag", `"${revision}"`).set("Cache-Control", "no-cache");
     if (req.headers["if-none-match"] === `"${revision}"`) return res.status(304).end();
     res.json({ revision, machineId: auth.machine.machine_id, channels });
   }));
 
+  // ================================================================ DANH SÁCH VIDEO
+  const MAX_VIDEOS = 20000, MAX_VIDEOS_REQ = 5000, MAX_URL = 500, MAX_STATUS = 300, ACTION_IDS = 3000;
+  const RETRY_INTENT = "⏸ chờ: đăng lại thủ công"; // đúng chuỗi runner của app dùng để đánh dấu "đăng lại"
+  const HEADER_WORDS = /^(url|urls|link|links|video|videos|tên file|ten file|filename|file|nguồn|nguon|source|danh sách)$/i;
+  const CTRL = /[\u0000-\u001f\u007f]/g;
+  // Trạng thái do app tự sinh có thể chứa lỗi của yt-dlp/ffmpeg (proxy kèm mật khẩu, email): cắt trước khi lưu.
+  const scrubStatus = (v) => String(v ?? "").replace(CTRL, " ").replace(/\s+/g, " ").trim()
+    .replace(/\b([a-z][a-z0-9+.-]*):\/\/[^\s/@]+@/gi, "$1://***@")
+    .replace(/\b((?:\d{1,3}\.){3}\d{1,3}|[a-z0-9-]+(?:\.[a-z0-9-]+)+):(\d{2,5}):[^\s:]+:[^\s:]+/gi, "$1:$2:***:***")
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "***@***")
+    .slice(0, MAX_STATUS);
+  const cleanUrl = (v) => { const s = String(v ?? "").replace(CTRL, " ").trim(); return s && s.length <= MAX_URL ? s : null; };
+  const FILTERS = {
+    new: "status_b = ''", downloaded: "status_b = 'đã tải'", done: "status_b = 'done'", todo: "status_b = 'done' AND status_c = ''",
+    failed: "(status_b LIKE 'lỗi tải:%' OR status_b LIKE 'lỗi render:%')", skipped: "status_b LIKE 'bỏ qua:%'",
+    scheduled: "status_c LIKE '✅%'", "upload-error": "status_c LIKE '❌%'", waiting: "status_c LIKE '⏸%'", uploading: "status_c LIKE '⏳%'",
+  };
+  const filterSql = (key) => (Object.prototype.hasOwnProperty.call(FILTERS, key) ? FILTERS[key] : null);
+
+  // Thêm nhiều video một lượt bằng các câu INSERT nhiều dòng (không dùng giao dịch vì cùng kết nối còn phục vụ việc ghi khác).
+  async function insertVideos(channelId, items) {
+    const t = Date.now();
+    let added = 0;
+    for (let i = 0; i < items.length; i += 200) {
+      const part = items.slice(i, i + 200);
+      const r = await run(
+        "INSERT OR IGNORE INTO channel_videos (channel_id, url, status_b, status_c, b_at, c_at, created_at) VALUES " + part.map(() => "(?,?,?,?,?,?,?)").join(","),
+        part.flatMap((x) => [channelId, x.url, x.b || "", x.c || "", x.b ? t : 0, x.c ? t : 0, t]));
+      added += r.changes;
+    }
+    return added;
+  }
+  async function videoSummary(channelId) {
+    const cols = Object.entries(FILTERS).map(([k, w]) => "SUM(CASE WHEN " + w + " THEN 1 ELSE 0 END) AS \"" + k + "\"").join(", ");
+    const r = await get("SELECT COUNT(*) AS total, " + cols + " FROM channel_videos WHERE channel_id = ?", [channelId]);
+    for (const k of Object.keys(r)) r[k] = r[k] | 0;
+    return r;
+  }
+  // Chuẩn bị danh sách mục từ văn bản dán vào hoặc từ bảng: bỏ trống, bỏ trùng, bỏ mục quá dài.
+  function prepare(list) {
+    const seen = new Set(), items = [];
+    let invalid = 0, dup = 0;
+    for (const raw of list) {
+      const url = cleanUrl(raw.url);
+      if (!url) { if (String(raw.url ?? "").trim()) invalid++; continue; }
+      if (seen.has(url)) { dup++; continue; }
+      seen.add(url); items.push({ url, b: scrubStatus(raw.b), c: scrubStatus(raw.c) });
+    }
+    return { items, invalid, dup };
+  }
+  async function guardAdd(channelId, n) {
+    if (n > MAX_VIDEOS_REQ) return "Mỗi lần tối đa " + MAX_VIDEOS_REQ + " video";
+    const have = (await get("SELECT COUNT(*) AS c FROM channel_videos WHERE channel_id = ?", [channelId])).c;
+    if (have + n > MAX_VIDEOS) return "Mỗi kênh tối đa " + MAX_VIDEOS + " video (đang có " + have + ")";
+    return null;
+  }
+
+  // ---- web: xem
+  app.get("/api/channel-configs/:id/videos", authenticate, needRead, guard(async (req, res) => {
+    const ch = await findVisible(toId(req.params.id), req.ch);
+    if (!ch) return res.status(404).json({ message: "Không tìm thấy kênh" });
+    const where = ["channel_id = ?"], params = [ch.id];
+    const f = req.query.status ? filterSql(String(req.query.status)) : null;
+    if (req.query.status && req.query.status !== "all" && !f) return res.status(400).json({ message: "Bộ lọc không hợp lệ" });
+    if (f) where.push(f);
+    const q = String(req.query.q || "").trim().slice(0, 200);
+    if (q) { where.push("url LIKE ? ESCAPE '\\'"); params.push("%" + q.replace(/[\\%_]/g, (c) => "\\" + c) + "%"); }
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+    const total = (await get("SELECT COUNT(*) AS c FROM channel_videos WHERE " + where.join(" AND "), params)).c;
+    const rows = await all("SELECT id, url, status_b, status_c FROM channel_videos WHERE " + where.join(" AND ") + " ORDER BY id LIMIT ? OFFSET ?", [...params, limit, offset]);
+    res.json({ channel: { id: ch.id, name: ch.name }, summary: await videoSummary(ch.id), total, items: rows.map((r) => ({ id: r.id, url: r.url, status: r.status_b, uploadStatus: r.status_c })) });
+  }));
+
+  // ---- web: thêm (dán danh sách)
+  app.post("/api/channel-configs/:id/videos", authenticate, needWrite, guard(async (req, res) => {
+    const ch = await findVisible(toId(req.params.id), req.ch);
+    if (!ch) return res.status(404).json({ message: "Không tìm thấy kênh" });
+    const src = Array.isArray(req.body?.urls) ? req.body.urls : typeof req.body?.text === "string" ? req.body.text.split(/\r?\n/) : null;
+    if (!src) return res.status(400).json({ message: "Chưa có danh sách video" });
+    const p = prepare(src.map((u) => ({ url: u })));
+    if (!p.items.length) return res.status(400).json({ message: "Không có video hợp lệ để thêm" });
+    const bad = await guardAdd(ch.id, p.items.length); if (bad) return res.status(400).json({ message: bad });
+    const added = await insertVideos(ch.id, p.items);
+    await audit(req, "videos-add", ch.user_id, ch.name, "Thêm " + added + " video" + (p.items.length - added ? " (" + (p.items.length - added) + " đã có)" : ""));
+    res.json({ added, existing: p.items.length - added, duplicateInList: p.dup, invalid: p.invalid });
+  }, { lock: true }));
+
+  // ---- web: nhập từ bảng (tab của kênh trong Excel). Dòng đầu là tiêu đề nếu là một từ như "url"/"link".
+  app.post("/api/channel-configs/:id/videos/import", authenticate, needWrite, guard(async (req, res) => {
+    const ch = await findVisible(toId(req.params.id), req.ch);
+    if (!ch) return res.status(404).json({ message: "Không tìm thấy kênh" });
+    let rows = Array.isArray(req.body?.rows) ? req.body.rows : null;
+    if (!rows) return res.status(400).json({ message: "Thiếu dữ liệu bảng" });
+    if (rows.length > MAX_VIDEOS_REQ + 1) return res.status(400).json({ message: "Mỗi lần tối đa " + MAX_VIDEOS_REQ + " video" });
+    if (rows.length && Array.isArray(rows[0]) && HEADER_WORDS.test(String(rows[0][0] ?? "").trim())) rows = rows.slice(1);
+    const p = prepare(rows.map((r) => (Array.isArray(r) ? { url: r[0], b: r[1], c: r[2] } : { url: r })));
+    if (!p.items.length) return res.json({ added: 0, existing: 0, duplicateInList: p.dup, invalid: p.invalid });
+    const bad = await guardAdd(ch.id, p.items.length); if (bad) return res.status(400).json({ message: bad });
+    const added = await insertVideos(ch.id, p.items);
+    await audit(req, "videos-import", ch.user_id, ch.name, "Nhập " + added + " video từ file" + (p.items.length - added ? " (" + (p.items.length - added) + " đã có)" : ""));
+    res.json({ added, existing: p.items.length - added, duplicateInList: p.dup, invalid: p.invalid });
+  }, { lock: true }));
+
+  // ---- web: thao tác trên video đã chọn hoặc trên cả một nhóm lọc
+  app.post("/api/channel-configs/:id/videos/action", authenticate, needWrite, guard(async (req, res) => {
+    const ch = await findVisible(toId(req.params.id), req.ch);
+    if (!ch) return res.status(404).json({ message: "Không tìm thấy kênh" });
+    const action = req.body?.action;
+    if (!["reset", "retry-upload", "delete"].includes(action)) return res.status(400).json({ message: "Thao tác không hợp lệ" });
+    const where = ["channel_id = ?"], params = [ch.id];
+    let label;
+    if (Array.isArray(req.body.ids)) {
+      const ids = [...new Set(req.body.ids.map(toId).filter(Boolean))];
+      if (!ids.length) return res.status(400).json({ message: "Chưa chọn video nào" });
+      if (ids.length > ACTION_IDS) return res.status(400).json({ message: "Mỗi lần tối đa " + ACTION_IDS + " video đã chọn. Hãy dùng bộ lọc để chọn cả nhóm." });
+      where.push("id IN (" + ids.map(() => "?").join(",") + ")"); params.push(...ids); label = ids.length + " video đã chọn";
+    } else if (typeof req.body.filter === "string") {
+      const f = req.body.filter === "all" ? "1=1" : filterSql(req.body.filter);
+      if (!f) return res.status(400).json({ message: "Bộ lọc không hợp lệ" });
+      where.push(f); label = "nhóm “" + req.body.filter + "”";
+    } else return res.status(400).json({ message: "Chưa chọn video" });
+    const w = where.join(" AND "), t = Date.now();
+    let n;
+    if (action === "delete") n = (await run("DELETE FROM channel_videos WHERE " + w, params)).changes;
+    else if (action === "reset") n = (await run("UPDATE channel_videos SET status_b = '', status_c = '', b_at = ?, c_at = ? WHERE " + w + " AND (status_b != '' OR status_c != '')", [t, t, ...params])).changes;
+    else n = (await run("UPDATE channel_videos SET status_c = ?, c_at = ? WHERE " + w + " AND status_b = 'done' AND status_c LIKE '❌%'", [RETRY_INTENT, t, ...params])).changes;
+    await audit(req, "videos-" + action, ch.user_id, ch.name, { reset: "Làm lại từ đầu", "retry-upload": "Đăng lại", delete: "Xóa" }[action] + " " + n + " video (" + label + ")");
+    res.json({ changed: n });
+  }, { lock: true }));
+
+  // ---- app (xác thực bằng token đăng nhập của app, chỉ kênh của đúng tài khoản VÀ đúng máy)
+  async function appAuth(req, res) {
+    const token = /^Bearer (\S+)$/.exec(req.headers.authorization || "")?.[1];
+    if (!token || !verifyAppToken) { res.status(401).json({ message: "Cần đăng nhập" }); return null; }
+    const a = await verifyAppToken(token);
+    if (!a.ok) { res.status(a.code).json({ message: "Phiên đăng nhập không hợp lệ", reason: a.reason }); return null; }
+    return a;
+  }
+  const appChannel = (a, id) => get("SELECT id, name FROM channel_configs WHERE id = ? AND user_id = ? AND machine_id = ?", [toId(id), a.user.id, a.machine.machine_id]);
+
+  app.get("/api/app/channels/:id/videos", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const ch = await appChannel(a, req.params.id);
+    if (!ch) return res.status(404).json({ message: "Kênh không thuộc máy này" });
+    const m = await get("SELECT COUNT(*) AS n, COALESCE(MAX(id),0) AS mid, COALESCE(MAX(b_at),0) AS mb, COALESCE(MAX(c_at),0) AS mc FROM channel_videos WHERE channel_id = ?", [ch.id]);
+    const rev = crypto.createHash("sha1").update([m.n, m.mid, m.mb, m.mc].join(":")).digest("hex").slice(0, 16);
+    res.set("ETag", '"' + rev + '"').set("Cache-Control", "no-cache");
+    if (req.headers["if-none-match"] === '"' + rev + '"') return res.status(304).end();
+    const rows = await all("SELECT id, url, status_b, status_c FROM channel_videos WHERE channel_id = ? ORDER BY id", [ch.id]);
+    res.json({ serverTime: Date.now(), revision: rev, rows: rows.map((r) => ({ rowIndex: r.id, url: r.url, status: r.status_b, uploadStatus: r.status_c })) });
+  }));
+
+  app.post("/api/app/channels/:id/videos", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const ch = await appChannel(a, req.params.id);
+    if (!ch) return res.status(404).json({ message: "Kênh không thuộc máy này" });
+    const p = prepare((Array.isArray(req.body?.urls) ? req.body.urls : []).map((u) => ({ url: u })));
+    if (!p.items.length) return res.json({ added: 0, serverTime: Date.now() });
+    const bad = await guardAdd(ch.id, p.items.length); if (bad) return res.status(400).json({ message: bad });
+    res.json({ added: await insertVideos(ch.id, p.items), serverTime: Date.now() });
+  }, { lock: true }));
+
+  // Ghi trạng thái theo lô (gồm cả lô gửi bù sau khi mất mạng). Mỗi mục: { id, b?, c?, at }.
+  // Chỉ ghi khi mốc 'at' không cũ hơn lần ghi gần nhất của cột đó: thao tác "làm lại" trên web (mốc mới hơn) luôn thắng.
+  app.post("/api/app/videos/status", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const ups = (Array.isArray(req.body?.updates) ? req.body.updates : []).slice(0, 2000).filter((u) => u && toId(u.id));
+    if (!ups.length) return res.json({ applied: 0, stale: 0, rejected: [], serverTime: Date.now() });
+    const ids = [...new Set(ups.map((u) => toId(u.id)))];
+    const own = new Set((await all(
+      "SELECT v.id FROM channel_videos v JOIN channel_configs c ON c.id = v.channel_id WHERE c.user_id = ? AND c.machine_id = ? AND v.id IN (" + ids.map(() => "?").join(",") + ")",
+      [a.user.id, a.machine.machine_id, ...ids])).map((r) => r.id));
+    const now = Date.now();
+    let applied = 0, stale = 0;
+    const rejected = [];
+    for (const u of ups) {
+      const id = toId(u.id);
+      if (!own.has(id)) { rejected.push(id); continue; }
+      let at = Number(u.at);
+      if (!Number.isFinite(at) || at < now - 14 * 86400000 || at > now + 600000) at = now;
+      for (const [field, col, atCol] of [["b", "status_b", "b_at"], ["c", "status_c", "c_at"]]) {
+        if (typeof u[field] !== "string") continue;
+        const r = await run("UPDATE channel_videos SET " + col + " = ?, " + atCol + " = ? WHERE id = ? AND " + atCol + " <= ?", [scrubStatus(u[field]), at, id, at]);
+        if (r.changes) applied++; else stale++;
+      }
+    }
+    res.json({ applied, stale, rejected, serverTime: now });
+  }, { lock: true }));
+
   return { initDb, MAX_PER_USER };
 };
+
+
