@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/css/theme.css" />
     <link rel="stylesheet" href="/css/monitor.css" />
     <link rel="stylesheet" href="/css/dashboard.css" />
+    <link rel="stylesheet" href="/css/channels.css" />
   </head>
   <body>
     <div class="app">
@@ -30,6 +31,7 @@
           <button class="tab-button active" data-tab="overview"><span data-icon="dashboard"></span>Dashboard</button>
           <button class="tab-button" data-tab="monitor"><span data-icon="activity"></span>Giám sát<span class="count hidden" id="count-monitor">0</span></button>
           <div class="nav-title" style="margin-top:12px">Quản lý</div>
+          <button class="tab-button" data-tab="channels"><span data-icon="film"></span>Kênh</button>
           <button class="tab-button" data-tab="users"><span data-icon="users"></span>Người dùng<span class="count" id="count-users">0</span></button>
           <button class="tab-button" data-tab="machines"><span data-icon="machine"></span>Máy &amp; License<span class="count" id="count-machines">0</span></button>
           <button class="tab-button" data-tab="settings"><span data-icon="settings"></span>Cấu hình</button>
@@ -68,6 +70,12 @@
           <section class="tab-content" id="tab-monitor">
             <div class="tab-header"><div><h2>Giám sát</h2><p>Máy, kênh, cảnh báo và proxy của toàn hệ thống. Chỉ xem, không điều khiển.</p></div></div>
             <div id="monitor-root"></div>
+          </section>
+
+          <!-- ===== Cấu hình kênh ===== -->
+          <section class="tab-content" id="tab-channels">
+            <div class="tab-header"><div><h2>Cấu hình kênh</h2><p>Thay cho tab ⚙config của Google Sheet. App trên mỗi máy lấy cấu hình từ đây.</p></div></div>
+            <div id="channels-root"></div>
           </section>
 
           <!-- ===== Người dùng ===== -->
@@ -235,6 +243,8 @@
     </div>
 
     <script src="/js/ui.js"></script>
+    <script src="/js/channel-schema.js"></script>
+    <script src="/js/channels-view.js"></script>
     <script src="/js/charts.js"></script>
     <script src="/js/dashboard-view.js"></script>
     <script src="/js/monitor.js"></script>
@@ -697,11 +707,12 @@
         if (homeFor(me.permissions) !== "/admin.html") return location.replace("/dashboard.html");
         UserMenu.update(me);
 
-        const vis = { overview: true, monitor: can("monitor:read") || can("monitor:read:own"), users: can("users:read"), machines: can("machines:read"), roles: can("roles:read"), settings: SETTINGS.some((s) => s.can(can)) };
+        const vis = { overview: true, channels: can("channels:read") || can("channels:read:own"), monitor: can("monitor:read") || can("monitor:read:own"), users: can("users:read"), machines: can("machines:read"), roles: can("roles:read"), settings: SETTINGS.some((s) => s.can(can)) };
         document.querySelectorAll(".tab-button").forEach((b) => b.classList.toggle("hidden", !vis[b.dataset.tab]));
         $("add-user-btn").classList.toggle("hidden", !can("users:create"));
         $("add-machine-btn").classList.toggle("hidden", !can("machines:create"));
         $("add-role-btn").classList.toggle("hidden", !can("roles:create"));
+        if (vis.channels) window.__channels = ChannelsView.mount($("channels-root"), { admin: can("channels:read") });
         if (vis.settings) Settings = mountSettings();
         const cur = document.querySelector(".tab-button.active")?.dataset.tab;
         if (!vis[cur]) switchTab("overview");

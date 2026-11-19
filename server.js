@@ -11,6 +11,7 @@ const createMonitor = require("./monitor");
 const createProviders = require("./providers");
 const createTelegram = require("./telegram");
 const createAppAuth = require("./app-auth");
+const createChannels = require("./channels");
 
 const app = express();
 app.use(cors());
@@ -46,6 +47,11 @@ const PERMISSION_CATALOG = [
   { key: "monitor:read", label: "Giám sát: xem mọi máy, kênh, cảnh báo", group: "Giám sát" },
   { key: "monitor:read:own", label: "Giám sát: xem máy của chính mình", group: "Giám sát" },
 
+  { key: "channels:read", label: "Cấu hình kênh: xem của mọi người dùng", group: "Cấu hình kênh" },
+  { key: "channels:manage", label: "Cấu hình kênh: sửa, nhập file, nhân bản của mọi người dùng", group: "Cấu hình kênh" },
+  { key: "channels:read:own", label: "Cấu hình kênh: xem kênh của chính mình", group: "Cấu hình kênh" },
+  { key: "channels:manage:own", label: "Cấu hình kênh: sửa, nhập file, nhân bản kênh của chính mình", group: "Cấu hình kênh" },
+
   { key: "stats:read", label: "Xem thống kê tổng quan", group: "Hệ thống" },
   { key: "roles:read", label: "Xem vai trò & quyền", group: "Hệ thống" },
   { key: "roles:create", label: "Tạo vai trò", group: "Hệ thống" },
@@ -59,7 +65,7 @@ const PERMISSION_KEYS = new Set(ALL_PERMISSIONS);
 // để không ai tự khóa mình ra khỏi hệ thống. "user" chỉ được seed quyền ở lần tạo đầu tiên.
 const SYSTEM_ROLES = [
   { name: "admin", label: "Admin", description: "Toàn quyền hệ thống. Không thể chỉnh quyền.", permissions: [] },
-  { name: "user", label: "User", description: "Người dùng thường: xem các máy của mình.", permissions: ["machines:read:own", "monitor:read:own", "telegram:use"] },
+  { name: "user", label: "User", description: "Người dùng thường: xem các máy của mình.", permissions: ["machines:read:own", "monitor:read:own", "telegram:use", "channels:read:own", "channels:manage:own"] },
 ];
 
 // Quyền mới thêm vào danh mục SAU khi DB đã có vai trò: cấp một lần cho vai trò hệ thống "user".
@@ -67,6 +73,7 @@ const SYSTEM_ROLES = [
 const GRANT_ONCE = [
   { id: "monitor-v1", role: "user", permissions: ["monitor:read:own"] },
   { id: "telegram-v1", role: "user", permissions: ["telegram:use"] },
+  { id: "channels-v1", role: "user", permissions: ["channels:read:own", "channels:manage:own"] },
 ];
 
 // ================== HELPER FUNCTIONS ==================
@@ -229,6 +236,7 @@ async function initDb() {
 
   await monitor.initDb();
   await providers.initDb();
+  await channels.initDb();
   await telegram.initDb();
   // Quyền đã gỡ khỏi danh mục: dọn khỏi DB cho sạch (getRolePermissions vốn đã bỏ qua chúng)
   await dbRun("DELETE FROM role_permissions WHERE permission = 'proxies:update'");
@@ -370,6 +378,7 @@ function requireRole(...roles) {
 // Đăng nhập cho app VidMaster (tài khoản + mật khẩu + mã máy). Phải dựng TRƯỚC monitor vì claim token giám sát cần nó.
 const appAuth = createAppAuth({ app, get: dbGet, run: dbRun, all: dbAll, hashPassword, verifyPassword, getRolePermissions, jwtSecret: JWT_SECRET });
 const monitor = createMonitor({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, getPermissions: getRolePermissions, verifyAppToken: appAuth.verifyAppToken });
+const channels = createChannels({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, verifyAppToken: appAuth.verifyAppToken });
 const telegram = createTelegram({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, loadAlertsFor: (id) => monitor.alertsForUser(id) });
 const providers = createProviders({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission });
 
