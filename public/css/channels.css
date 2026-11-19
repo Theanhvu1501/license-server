@@ -2,6 +2,38 @@
 .cv-toolbar select { min-width: 150px; }
 .cv-actions { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; margin-bottom: var(--space-lg); }
 .cv-actions .cv-count { margin-left: auto; font-size: 12px; }
+/* Khối theo máy */
+.cv-group { padding: 0; margin-bottom: var(--space-lg); overflow: hidden; }
+.cv-group.off { border-color: rgba(252, 196, 25, .25); }
+.cv-ghead { display: flex; align-items: center; gap: var(--space-md); padding: 12px var(--space-md); background: var(--bg-primary); border-bottom: 1px solid var(--border-default); flex-wrap: wrap; }
+.cv-group.closed .cv-ghead { border-bottom: 0; }
+.cv-gtoggle { width: 30px; height: 30px; flex: none; display: grid; place-items: center; background: var(--bg-tertiary); border: 1px solid var(--border-default); border-radius: var(--radius-md); color: var(--text-secondary); cursor: pointer; }
+.cv-gtoggle:hover { color: var(--accent-primary); background: var(--bg-hover); }
+.cv-gtoggle:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.cv-gtoggle .ico { width: 16px; height: 16px; transition: transform .18s; transform: rotate(90deg); }
+.cv-gtoggle[aria-expanded="false"] .ico { transform: rotate(0deg); }
+@media (prefers-reduced-motion: reduce) { .cv-gtoggle .ico { transition: none; } }
+.cv-ginfo { flex: 1; min-width: 180px; }
+.cv-gtitle { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.cv-gtitle .ico { width: 17px; height: 17px; color: var(--accent-primary); }
+.cv-gtitle strong { font-size: 15px; overflow-wrap: anywhere; }
+.cv-gsub { font-size: 12px; color: var(--text-muted); margin-top: 3px; line-height: 1.4; }
+.cv-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); margin-right: 5px; vertical-align: middle; }
+.cv-dot.on { background: var(--accent-success); box-shadow: 0 0 0 3px rgba(81, 207, 102, .18); }
+.cv-gstats { display: flex; gap: 14px; align-items: center; font-size: 12px; color: var(--text-secondary); flex-wrap: wrap; }
+.cv-gstats b { color: var(--text-primary); font-variant-numeric: tabular-nums; font-size: 14px; }
+.cv-gwarn { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-warning); font-weight: 600; }
+.cv-gwarn .ico { width: 13px; height: 13px; }
+.cv-gact { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cv-gall { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
+.cv-gall input { width: 15px; height: 15px; accent-color: var(--accent-primary); cursor: pointer; }
+.cv-gempty { display: flex; align-items: center; gap: 12px; padding: 22px var(--space-lg); color: var(--text-muted); font-size: 13px; }
+.cv-gempty .ico { width: 26px; height: 26px; opacity: .6; flex: none; }
+.cv-gempty strong { display: block; color: var(--text-secondary); font-size: 14px; margin-bottom: 2px; }
+.cv-group .table-wrap { margin: 0; }
+.cv-group .cv-table { margin: 0; }
+@media (max-width: 760px) { .cv-ghead { align-items: flex-start; } .cv-gstats { width: 100%; } .cv-gact { width: 100%; } }
+
 .cv-table td, .cv-table th { vertical-align: middle; }
 .cv-c-sel { width: 36px; }
 .cv-c-sel input { width: 16px; height: 16px; accent-color: var(--accent-primary); cursor: pointer; }

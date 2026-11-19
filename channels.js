@@ -22,7 +22,7 @@ const toId = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ?
 const safeJson = (s) => { try { const o = JSON.parse(s); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch { return {}; } };
 const isUnique = (e) => e && (e.code === "SQLITE_CONSTRAINT" || /UNIQUE/i.test(String(e.message)));
 
-module.exports = function createChannels({ app, run, get, all, authenticate, verifyAppToken, log = console }) {
+module.exports = function createChannels({ app, run, get, all, authenticate, verifyAppToken, isOnline = () => false, log = console }) {
   // Các thao tác ghi chạy lần lượt: kiểm tra rồi ghi không bị xen kẽ bởi yêu cầu khác (một kết nối SQLite dùng chung).
   let chain = Promise.resolve();
   const locked = (fn) => { const p = chain.then(() => fn()); chain = p.catch(() => {}); return p; };
@@ -178,9 +178,10 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     else if (typeof req.query.machineId === "string" && req.query.machineId) { where.push("c.machine_id = ?"); params.push(req.query.machineId.slice(0, 200)); }
     const rows = await all(`${SELECT_JOIN} ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY c.name COLLATE NOCASE LIMIT 2000`, params);
     const dups = await dupSet();
-    const machines = await all(req.ch.all
-      ? "SELECT machine_id, user_id, note, hostname, status FROM machines ORDER BY created_at"
-      : "SELECT machine_id, user_id, note, hostname, status FROM machines WHERE user_id = ? ORDER BY created_at", req.ch.all ? [] : [req.ch.userId]);
+    const machineRows = await all(req.ch.all
+      ? "SELECT machine_id, user_id, note, hostname, status, last_seen_at, app_version FROM machines ORDER BY created_at"
+      : "SELECT machine_id, user_id, note, hostname, status, last_seen_at, app_version FROM machines WHERE user_id = ? ORDER BY created_at", req.ch.all ? [] : [req.ch.userId]);
+    const machines = machineRows.map((m) => ({ ...m, online: !!isOnline(m.machine_id) }));
     const out = { channels: rows.map((r) => present(r, dups)), machines, limits: { perUser: MAX_PER_USER, importRows: MAX_IMPORT_ROWS, clone: MAX_CLONE } };
     if (req.ch.all) {
       out.users = await all(`SELECT u.id, u.username, u.display_name, (SELECT COUNT(*) FROM channel_configs c WHERE c.user_id = u.id) AS channel_count

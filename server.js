@@ -384,7 +384,7 @@ function requireRole(...roles) {
 // Đăng nhập cho app VidMaster (tài khoản + mật khẩu + mã máy). Phải dựng TRƯỚC monitor vì claim token giám sát cần nó.
 const appAuth = createAppAuth({ app, get: dbGet, run: dbRun, all: dbAll, hashPassword, verifyPassword, getRolePermissions, jwtSecret: JWT_SECRET });
 const monitor = createMonitor({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, getPermissions: getRolePermissions, verifyAppToken: appAuth.verifyAppToken });
-const channels = createChannels({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, verifyAppToken: appAuth.verifyAppToken });
+const channels = createChannels({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, verifyAppToken: appAuth.verifyAppToken, isOnline: (id) => monitor.isOnline(id) });
 const telegram = createTelegram({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, loadAlertsFor: (id) => monitor.alertsForUser(id) });
 const providers = createProviders({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission });
 

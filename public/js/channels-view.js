@@ -73,7 +73,9 @@
   // ---------------------------------------------------------------- khung chính
   window.ChannelsView = {
     mount(root, { admin = false } = {}) {
-      const st = { data: { channels: [], machines: [], users: [], limits: {} }, q: "", fUser: "", fMachine: "", fMode: "", fState: "", sel: new Set(), loaded: false, busy: false, draft: null };
+      const st = { data: { channels: [], machines: [], users: [], limits: {} }, q: "", fUser: "", fMode: "", fState: "", sel: new Set(), loaded: false, busy: false, draft: null, collapsed: new Set() };
+      try { for (const k of JSON.parse(localStorage.getItem("cv_collapsed") || "[]")) st.collapsed.add(String(k)); } catch { /* không quan trọng */ }
+      const saveCollapsed = () => { try { localStorage.setItem("cv_collapsed", JSON.stringify([...st.collapsed])); } catch { /* ignore */ } };
       const byId = (id) => st.data.channels.find((c) => c.id === id);
       const machineName = (m) => (m ? m.hostname || m.note || m.machine_id : "");
 
@@ -81,7 +83,6 @@
         <div class="toolbar cv-toolbar">
           <div class="search"><input type="text" id="cv-q" placeholder="Tìm tên kênh, GPM, link kênh…" aria-label="Tìm kênh" autocomplete="off" /></div>
           ${admin ? `<select id="cv-user" aria-label="Người dùng"></select>` : ""}
-          <select id="cv-machine" aria-label="Máy"></select>
           <select id="cv-mode" aria-label="Kiểu render"><option value="">Mọi kiểu render</option>${S.MODES.map((m) => `<option value="${m.id}">${esc(m.label)}</option>`).join("")}</select>
           <select id="cv-state" aria-label="Trạng thái"><option value="">Mọi trạng thái</option><option value="on">Đang bật</option><option value="off">Đang tắt</option><option value="warn">Có cảnh báo</option></select>
         </div>
@@ -92,9 +93,7 @@
           <span class="cv-count muted" id="cv-count"></span>
         </div>
         <div id="cv-bulk" class="cv-bulk hidden" role="region" aria-label="Thao tác hàng loạt"></div>
-        <div class="card table-wrap"><table class="cv-table">
-          <thead><tr><th class="cv-c-sel"><input type="checkbox" id="cv-all" aria-label="Chọn tất cả kênh đang hiện" /></th><th>Kênh</th><th>Bật</th><th class="hide-sm">Upload</th><th>Kiểu render</th><th>Video/ngày</th><th class="hide-sm">Giờ đăng</th><th class="hide-sm">Máy</th><th></th></tr></thead>
-          <tbody id="cv-body"></tbody></table></div>
+        <div id="cv-groups"></div>
         <div id="cv-modals"></div>`;
       const $q = $id("cv-q");
 
@@ -103,7 +102,6 @@
         const q = st.q.trim().toLowerCase();
         return st.data.channels.filter((c) =>
           (!st.fUser || String(c.userId) === st.fUser) &&
-          (!st.fMachine || (st.fMachine === "none" ? !c.machineId : c.machineId === st.fMachine)) &&
           (!st.fMode || c.renderMode === st.fMode) &&
           (!st.fState || (st.fState === "on" ? c.enabled : st.fState === "off" ? !c.enabled : c.warnings.length > 0)) &&
           (!q || [c.name, c.gpmProfileId, c.channelUrl, c.sourceHandle, c.ownerUsername].some((v) => String(v || "").toLowerCase().includes(q))));
@@ -114,16 +112,11 @@
           $id("cv-user").innerHTML = `<option value="">Mọi người dùng</option>${st.data.users.map((u) => `<option value="${u.id}">${esc(u.display_name || u.username)} (${u.channel_count})</option>`).join("")}`;
           $id("cv-user").value = st.data.users.some((u) => String(u.id) === cur) ? cur : (st.fUser = "");
         }
-        const ms = st.data.machines.filter((m) => !st.fUser || String(m.user_id) === st.fUser);
-        const curM = st.fMachine;
-        $id("cv-machine").innerHTML = `<option value="">Mọi máy</option><option value="none">Chưa gán máy</option>${ms.map((m) => `<option value="${esc(m.machine_id)}">${esc(machineName(m))}</option>`).join("")}`;
-        $id("cv-machine").value = curM === "none" || ms.some((m) => m.machine_id === curM) ? curM : (st.fMachine = "");
       }
 
       const modeChip = (m) => `<span class="chip">${esc(MODE_LABEL[m] || m)}</span>`;
       function rowHtml(c) {
         const w = c.warnings;
-        const mach = st.data.machines.find((m) => m.machine_id === c.machineId);
         return `<tr data-id="${c.id}" class="${st.sel.has(c.id) ? "cv-selected" : ""}">
           <td class="cv-c-sel"><input type="checkbox" class="cv-sel" data-id="${c.id}" aria-label="Chọn ${esc(c.name)}"${st.sel.has(c.id) ? " checked" : ""} /></td>
           <td><div class="cv-name"><strong>${esc(c.name)}</strong>${w.length ? `<span class="cv-warn" title="${esc(w.map((x) => x.message).join("\n"))}">${icon("alert")}${w.length}</span>` : ""}</div>
@@ -133,7 +126,6 @@
           <td>${modeChip(c.renderMode)}</td>
           <td class="num">${c.videosPerDay}</td>
           <td class="hide-sm cv-times" title="${esc(c.postTimes)}">${c.postTimes ? esc(c.postTimes) : '<span class="muted">—</span>'}</td>
-          <td class="hide-sm">${mach ? esc(machineName(mach)) : '<span class="badge plain badge-warning">Chưa gán</span>'}</td>
           <td class="actions">
             <button type="button" class="btn-icon warn" data-act="edit" data-id="${c.id}" title="Sửa" aria-label="Sửa ${esc(c.name)}">${icon("edit")}</button>
             <button type="button" class="btn-icon" data-act="videos" data-id="${c.id}" title="Danh sách video" aria-label="Danh sách video của ${esc(c.name)}">${icon("film")}</button>
@@ -141,15 +133,54 @@
             <button type="button" class="btn-icon danger" data-act="del" data-id="${c.id}" title="Xóa" aria-label="Xóa ${esc(c.name)}">${icon("trash")}</button>
           </td></tr>`;
       }
+      // Một khối cho mỗi máy (kèm khối "Chưa gán máy"), kênh nằm trong khối của máy chạy nó.
+      const filtering = () => !!(st.q.trim() || st.fMode || st.fState);
+      function groupsOf(rows) {
+        const byM = new Map();
+        for (const c of rows) { const k = c.machineId || ""; (byM.get(k) || byM.set(k, []).get(k)).push(c); }
+        const out = [];
+        const ms = st.data.machines.filter((m) => !st.fUser || String(m.user_id) === st.fUser);
+        for (const m of ms) {
+          const list = byM.get(m.machine_id) || [];
+          if (!list.length && filtering()) continue; // đang tìm/lọc: ẩn máy không có kênh khớp
+          out.push({ key: m.machine_id, machine: m, list });
+        }
+        const un = byM.get("") || [];
+        if (un.length) out.push({ key: "", machine: null, list: un });
+        // Kênh gắn với máy không còn trong danh sách (hiếm): vẫn phải hiện, không được biến mất
+        for (const [k, list] of byM) if (k && !ms.some((m) => m.machine_id === k)) out.push({ key: k, machine: null, list, orphan: true });
+        return out;
+      }
+      const ownerOf = (m) => { const u = st.data.users.find((x) => x.id === m.user_id); return u ? u.display_name || u.username : ""; };
+      function groupHtml(g) {
+        const m = g.machine, rows = g.list, open = !st.collapsed.has(g.key || "__none");
+        const on = rows.filter((c) => c.enabled).length, perDay = rows.filter((c) => c.enabled).reduce((a, c) => a + (c.videosPerDay || 0), 0);
+        const warn = rows.reduce((a, c) => a + (c.warnings.length ? 1 : 0), 0);
+        const sel = rows.filter((c) => st.sel.has(c.id)).length;
+        const title = m ? esc(machineName(m)) : g.orphan ? "Máy không còn tồn tại" : "Chưa gán máy";
+        const status = !m ? "" : m.status !== "active" ? '<span class="badge badge-danger plain">License bị thu hồi</span>' : m.online ? '<span class="badge badge-success plain"><i class="cv-dot on"></i>Online</span>' : '<span class="badge plain"><i class="cv-dot"></i>Offline</span>';
+        const sub = m ? [admin && ownerOf(m) ? `@${esc((st.data.users.find((x) => x.id === m.user_id) || {}).username || "")}` : "", m.app_version ? "v" + esc(m.app_version) : "", m.online || !m.last_seen_at ? "" : "thấy lần cuối " + esc(fmtDate(m.last_seen_at))].filter(Boolean).join(" · ") : g.orphan ? "Kênh còn gắn với máy đã bị xóa. Hãy chuyển sang máy khác." : "Các kênh này chưa chạy trên máy nào nên app sẽ không lấy được.";
+        const head = `<div class="cv-ghead">
+          <button type="button" class="cv-gtoggle" data-g="${esc(g.key || "__none")}" aria-expanded="${open}" aria-label="${open ? "Thu gọn" : "Mở"} ${title}">${icon("chevron")}</button>
+          <div class="cv-ginfo"><div class="cv-gtitle">${icon(m ? "machine" : "alert")}<strong>${title}</strong>${status}</div><div class="cv-gsub">${sub}</div></div>
+          <div class="cv-gstats"><span title="Số kênh"><b>${rows.length}</b> kênh</span><span title="Đang bật"><b>${on}</b> bật</span><span title="Tổng video mỗi ngày của các kênh đang bật"><b>${perDay}</b> video/ngày</span>${warn ? `<span class="cv-gwarn" title="Kênh có cảnh báo">${icon("alert")}${warn}</span>` : ""}</div>
+          <div class="cv-gact">${rows.length ? `<label class="cv-gall"><input type="checkbox" class="cv-gsel" data-g="${esc(g.key)}" aria-label="Chọn mọi kênh của ${title}"${sel === rows.length ? " checked" : ""} /><span>Chọn hết</span></label>` : ""}
+            ${m ? `<button type="button" class="btn btn-secondary btn-sm" data-gact="add" data-m="${esc(g.key)}">${icon("plus")}Thêm kênh</button><button type="button" class="btn btn-secondary btn-sm" data-gact="import" data-m="${esc(g.key)}" title="Nhập kênh từ file Excel vào máy này">${icon("upload")}Nhập Excel</button>` : ""}</div>
+        </div>`;
+        const body = !open ? "" : rows.length
+          ? `<div class="table-wrap"><table class="cv-table"><thead><tr><th class="cv-c-sel"></th><th>Kênh</th><th>Bật</th><th class="hide-sm">Upload</th><th>Kiểu render</th><th>Video/ngày</th><th class="hide-sm">Giờ đăng</th><th></th></tr></thead><tbody>${rows.map(rowHtml).join("")}</tbody></table></div>`
+          : `<div class="cv-gempty">${icon("film")}<div><strong>Máy này chưa có kênh nào</strong><span>Bấm “Thêm kênh” hoặc “Nhập Excel” để đưa kênh vào máy này.</span></div></div>`;
+        return `<section class="card cv-group${open ? "" : " closed"}${m && !m.online && m.status === "active" ? " off" : ""}" data-m="${esc(g.key)}">${head}${body}</section>`;
+      }
       function renderList() {
         const rows = visibleRows();
         st.sel = new Set([...st.sel].filter((id) => byId(id)));
-        $id("cv-body").innerHTML = rows.length ? rows.map(rowHtml).join("")
-          : `<tr><td colspan="9"><div class="empty">${icon("film")}<strong>${st.data.channels.length ? "Không có kênh phù hợp" : "Chưa có kênh nào"}</strong>${st.data.channels.length ? "Thử đổi từ khóa hoặc bộ lọc." : "Bấm “Nhập từ Excel” để đưa file cấu hình cũ lên, hoặc “Thêm kênh”."}</div></td></tr>`;
+        const groups = groupsOf(rows);
+        $id("cv-groups").innerHTML = groups.length ? groups.map(groupHtml).join("")
+          : `<div class="card"><div class="empty">${icon("machine")}<strong>${st.data.machines.length || st.data.channels.length ? "Không có kênh phù hợp" : "Chưa có máy nào"}</strong>${st.data.machines.length || st.data.channels.length ? "Thử đổi từ khóa hoặc bộ lọc." : "Máy sẽ xuất hiện sau khi bạn đăng nhập app VidMaster trên máy đó."}</div></div>`;
         const total = st.data.channels.length;
-        $id("cv-count").textContent = total ? `${rows.length}/${total} kênh · ${st.data.channels.filter((c) => c.enabled).length} đang bật` : "";
-        const all = $id("cv-all"), n = rows.filter((c) => st.sel.has(c.id)).length;
-        all.checked = rows.length > 0 && n === rows.length; all.indeterminate = n > 0 && n < rows.length;
+        $id("cv-count").textContent = total ? `${rows.length}/${total} kênh · ${st.data.channels.filter((c) => c.enabled).length} đang bật · ${st.data.machines.filter((m) => !st.fUser || String(m.user_id) === st.fUser).length} máy` : "";
+        for (const cb of root.querySelectorAll(".cv-gsel")) { const g = groups.find((x) => x.key === cb.dataset.g); if (g) { const n = g.list.filter((c) => st.sel.has(c.id)).length; cb.indeterminate = n > 0 && n < g.list.length; } }
         renderBulk();
       }
       function renderBulk() {
@@ -171,7 +202,7 @@
           st.data = { channels: d.channels, machines: d.machines, users: d.users || [], limits: d.limits || {} };
           st.loaded = true; fillFilters(); renderList();
           if (showToast) toast("Đã làm mới");
-        } catch (e) { toast(e.message, "error"); if (!st.loaded) $id("cv-body").innerHTML = `<tr><td colspan="9"><div class="empty">${icon("alert")}<strong>Không tải được</strong>${esc(e.message)}</div></td></tr>`; }
+        } catch (e) { toast(e.message, "error"); if (!st.loaded) $id("cv-groups").innerHTML = `<div class="card"><div class="empty">${icon("alert")}<strong>Không tải được</strong>${esc(e.message)}</div></div>`; }
       }
 
       // ---- modal dùng chung: tạo một lần, nội dung thay theo từng chức năng
@@ -195,9 +226,10 @@
       };
 
       // ---------------------------------------------------------------- Thêm / sửa
-      function openEdit(c) {
+      function openEdit(c, defMachineId) {
         const isNew = !c;
-        const rec = c || { ...S.defaultRecord(), userId: Number(st.fUser) || (admin ? (st.data.users[0]?.id || 0) : 0), machineId: st.fMachine && st.fMachine !== "none" ? st.fMachine : null, params: {} };
+        const dm = defMachineId ? st.data.machines.find((m) => m.machine_id === defMachineId) : null;
+        const rec = c || { ...S.defaultRecord(), userId: dm ? dm.user_id : Number(st.fUser) || (admin ? (st.data.users[0]?.id || 0) : (st.data.machines[0]?.user_id || 0)), machineId: dm ? dm.machine_id : (st.data.machines.length === 1 ? st.data.machines[0].machine_id : null), params: {} };
         st.draft = { rec, id: c?.id || null, version: c?.version, raw: rawOf(rec), machineId: rec.machineId || "", userId: rec.userId };
         renderEdit(isNew);
       }
@@ -496,9 +528,10 @@
       }
 
       // ---------------------------------------------------------------- Nhập từ Excel
-      function openImport() {
+      function openImport(defMachineId) {
         const imp = { wb: null, sheets: [], rows: null, firstRowNo: 1, plan: null, sanitized: null, name: "" };
-        const defOwner = Number(st.fUser) || (admin ? (st.data.users.find((u) => u.username.toLowerCase() === "sondang") || st.data.users[0] || {}).id : 0) || 0;
+        const dmach = defMachineId ? st.data.machines.find((m) => m.machine_id === defMachineId) : null;
+        const defOwner = (dmach && dmach.user_id) || Number(st.fUser) || (admin ? (st.data.users.find((u) => u.username.toLowerCase() === "sondang") || st.data.users[0] || {}).id : 0) || 0;
         const m = showModal("cv-imp", {
           title: "Nhập cấu hình kênh từ Excel", sub: "Dùng chính file Sheet cũ (tab ⚙config). Tài khoản và mật khẩu proxy bị cắt ngay trên máy bạn, không gửi lên.", iconName: "upload",
           body: `<div class="cv-drop" id="im-drop" tabindex="0" role="button" aria-label="Chọn file Excel">${icon("upload")}<div><strong>Chọn file .xlsx</strong><span>hoặc kéo thả vào đây</span></div><input type="file" id="im-file" accept=".xlsx,.xls,.csv" hidden /></div>
@@ -517,7 +550,7 @@
           footer: `<button type="button" class="btn btn-secondary" data-cancel>Đóng</button><button type="button" class="btn btn-secondary hidden" id="im-preview">Xem trước</button><button type="submit" class="btn btn-primary hidden" id="im-apply">Nhập</button>`,
         });
         const owner = () => (admin ? Number($id("im-user").value) : 0);
-        const fillMach = () => { $id("im-mach").innerHTML = `<option value="__keep">Giữ nguyên máy hiện tại / chưa gán</option>${machineOptions(admin ? owner() : st.data.machines[0]?.user_id, "", false)}`; };
+        const fillMach = () => { $id("im-mach").innerHTML = `<option value="__keep">Giữ nguyên máy hiện tại / chưa gán</option>${machineOptions(admin ? owner() : st.data.machines[0]?.user_id, dmach && (!admin || owner() === dmach.user_id) ? dmach.machine_id : "", false)}`; };
         const setResult = (h) => { $id("im-result").innerHTML = h; };
         const invalidate = () => { imp.plan = null; $id("im-apply").classList.add("hidden"); };
 
@@ -625,6 +658,10 @@
           if (b.dataset.act === "videos") return openVideos(c);
           if (b.dataset.act === "del") return del(c);
           if (b.dataset.act === "toggle") return toggle(c, b); }
+        const tg = e.target.closest(".cv-gtoggle");
+        if (tg) { const k = tg.dataset.g; st.collapsed.has(k) ? st.collapsed.delete(k) : st.collapsed.add(k); saveCollapsed(); return renderList(); }
+        const ga = e.target.closest("[data-gact]");
+        if (ga) { if (ga.dataset.gact === "add") return openEdit(null, ga.dataset.m); if (ga.dataset.gact === "import") return openImport(ga.dataset.m); }
         const bk = e.target.closest("[data-bulk]");
         if (bk) {
           const a = bk.dataset.bulk;
@@ -643,15 +680,14 @@
       root.addEventListener("change", (e) => {
         const t = e.target;
         if (t.classList.contains("cv-sel")) { const id = Number(t.dataset.id); t.checked ? st.sel.add(id) : st.sel.delete(id); return renderList(); }
-        if (t.id === "cv-all") { visibleRows().forEach((c) => (t.checked ? st.sel.add(c.id) : st.sel.delete(c.id))); return renderList(); }
+        if (t.classList.contains("cv-gsel")) { visibleRows().filter((c) => (c.machineId || "") === t.dataset.g).forEach((c) => (t.checked ? st.sel.add(c.id) : st.sel.delete(c.id))); return renderList(); }
         if (t.id === "cv-user") { st.fUser = t.value; fillFilters(); return renderList(); }
-        if (t.id === "cv-machine") { st.fMachine = t.value; return renderList(); }
         if (t.id === "cv-mode") { st.fMode = t.value; return renderList(); }
         if (t.id === "cv-state") { st.fState = t.value; return renderList(); }
       });
       $q.addEventListener("input", () => { st.q = $q.value; renderList(); });
       $id("cv-add").onclick = () => { if (admin && !st.data.users.length) return toast("Chưa có người dùng nào", "error"); openEdit(null); };
-      $id("cv-import").onclick = openImport;
+      $id("cv-import").onclick = () => openImport();
       $id("cv-history").onclick = openHistory;
 
       load();
