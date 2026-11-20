@@ -48,6 +48,7 @@ const PERMISSION_CATALOG = [
   { key: "machines:token", label: "Đặt lại kết nối giám sát của máy", group: "Máy & License" },
   { key: "providers:manage", label: "Quản lý nhà cung cấp proxy (API key)", group: "Hệ thống" },
   { key: "telegram:manage", label: "Cấu hình bot Telegram dùng chung", group: "Hệ thống" },
+  { key: "youtube:manage", label: "Cấu hình API key YouTube dùng chung", group: "Hệ thống" },
   { key: "telegram:use", label: "Nhận cảnh báo qua Telegram", group: "Giám sát" },
 
   { key: "monitor:read", label: "Giám sát: xem mọi máy, kênh, cảnh báo", group: "Giám sát" },

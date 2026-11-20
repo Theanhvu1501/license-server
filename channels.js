@@ -9,6 +9,8 @@
 
 const crypto = require("crypto");
 const S = require("./public/js/channel-schema.js");
+const { encryptKey, decryptKey } = require("./secrets");
+const YT = require("./youtube-source");
 
 const MAX_PER_USER = 300;
 const MAX_IMPORT_ROWS = 600;
@@ -22,7 +24,7 @@ const toId = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ?
 const safeJson = (s) => { try { const o = JSON.parse(s); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch { return {}; } };
 const isUnique = (e) => e && (e.code === "SQLITE_CONSTRAINT" || /UNIQUE/i.test(String(e.message)));
 
-module.exports = function createChannels({ app, run, get, all, authenticate, verifyAppToken, isOnline = () => false, log = console }) {
+module.exports = function createChannels({ app, run, get, all, authenticate, verifyAppToken, isOnline = () => false, fetchImpl = (...a) => fetch(...a), log = console }) {
   // Các thao tác ghi chạy lần lượt: kiểm tra rồi ghi không bị xen kẽ bởi yêu cầu khác (một kết nối SQLite dùng chung).
   let chain = Promise.resolve();
   const locked = (fn) => { const p = chain.then(() => fn()); chain = p.catch(() => {}); return p; };
@@ -63,6 +65,8 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       b_at INTEGER NOT NULL DEFAULT 0, c_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
       FOREIGN KEY (channel_id) REFERENCES channel_configs(id) ON DELETE CASCADE)`);
     await run("CREATE UNIQUE INDEX IF NOT EXISTS uq_chvid_url ON channel_videos(channel_id, url)");
+    // API key YouTube (mã hóa). owner_id = id người dùng; 0 = khóa chung của hệ thống do admin đặt.
+    await run(`CREATE TABLE IF NOT EXISTS yt_keys (owner_id INTEGER PRIMARY KEY, key_enc TEXT NOT NULL, key_hint TEXT NOT NULL, updated_at TEXT NOT NULL)`);
     await run(`CREATE TABLE IF NOT EXISTS channel_audit (
       id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id INTEGER, actor_name TEXT,
       owner_id INTEGER, action TEXT NOT NULL, channel_name TEXT, detail TEXT)`);
@@ -661,6 +665,76 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       }
     }
     res.json({ applied, stale, rejected, serverTime: now });
+  }, { lock: true }));
+
+  // ================================================================ API KEY YOUTUBE (DÙNG CHUNG) + LẤY URL NGUỒN
+  // MỘT khóa dùng chung cho cả hệ thống, do quản trị viên đặt ở tab Cấu hình. Mọi người dùng chỉ việc bấm "Lấy URL nguồn".
+  // Khóa không bao giờ rời server: trình duyệt chỉ nhận { set, hint(4 ký tự cuối) }. Lưu mã hóa AES-256-GCM.
+  // (owner_id luôn là 0; giữ cột này để không phải đổi cấu trúc bảng.)
+  const keyInfo = async () => {
+    const r = await get("SELECT key_hint, updated_at FROM yt_keys WHERE owner_id = 0");
+    return r ? { set: true, hint: r.key_hint, updatedAt: r.updated_at } : { set: false };
+  };
+  async function loadKey() {
+    const r = await get("SELECT key_enc FROM yt_keys WHERE owner_id = 0");
+    if (!r) return null;
+    // Cùng mục đích "youtube" với lúc mã hóa: khóa của mục này không giải mã được khóa của mục khác (nhà cung cấp proxy, Telegram...)
+    try { return decryptKey(r.key_enc, "youtube"); } catch { return null; } // đổi SECRETS_KEY làm khóa cũ hỏng: coi như chưa đặt
+  }
+  const canManageKey = (req) => (req.user?.permissions || []).includes("youtube:manage");
+  const needKeyManage = (req, res, next) => (canManageKey(req) ? next() : res.status(403).json({ message: "Chỉ quản trị viên được cấu hình API key YouTube dùng chung" }));
+
+  // Ai cũng xem được TRẠNG THÁI (đã đặt hay chưa) để biết có lấy URL được không; chỉ người có quyền mới sửa.
+  app.get("/api/youtube-key", authenticate, guard(async (req, res) => {
+    const a = access(req);
+    if (!a.readAll && !a.readOwn && !canManageKey(req)) return res.status(403).json({ message: "Không có quyền" });
+    res.json({ ...(await keyInfo()), canManage: canManageKey(req) });
+  }));
+
+  app.put("/api/youtube-key", authenticate, needKeyManage, guard(async (req, res) => {
+    const key = typeof req.body?.key === "string" ? req.body.key.trim() : "";
+    if (!YT.validKey(key)) return res.status(400).json({ message: "API key không đúng định dạng (chỉ gồm chữ, số, - và _, dài 20 đến 80 ký tự)" });
+    // Thử khóa trước khi lưu: lưu khóa sai chỉ để đến lúc lấy URL mới biết là mất thời gian
+    if (req.body?.verify !== false) {
+      try { await YT.testKey({ key, fetchImpl }); }
+      catch (e) { if (e instanceof YT.YtError && (e.code === "key" || e.code === "forbidden")) return res.status(400).json({ message: e.message }); /* lỗi mạng/quota: vẫn cho lưu */ }
+    }
+    await run("INSERT INTO yt_keys (owner_id, key_enc, key_hint, updated_at) VALUES (0,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET key_enc=excluded.key_enc, key_hint=excluded.key_hint, updated_at=excluded.updated_at",
+      [encryptKey(key, "youtube"), key.slice(-4), nowIso()]);
+    await audit(req, "youtube-key-set", null, null, "Đặt API key YouTube dùng chung");
+    res.json({ ...(await keyInfo()), canManage: true });
+  }, { lock: true }));
+
+  app.delete("/api/youtube-key", authenticate, needKeyManage, guard(async (req, res) => {
+    await run("DELETE FROM yt_keys WHERE owner_id = 0");
+    await audit(req, "youtube-key-delete", null, null, "Xóa API key YouTube dùng chung");
+    res.json({ ...(await keyInfo()), canManage: true });
+  }, { lock: true }));
+
+  // Lấy URL video từ kênh nguồn (@handle của kênh) và thêm vào danh sách của kênh, bỏ video đã có (so theo videoId).
+  app.post("/api/channel-configs/:id/source-urls", authenticate, needWrite, guard(async (req, res) => {
+    const ch = await findVisible(toId(req.params.id), req.ch);
+    if (!ch) return res.status(404).json({ message: "Không tìm thấy kênh" });
+    if (ch.video_source === "local") return res.status(400).json({ message: "Kênh này dùng video có sẵn trên máy, không lấy URL từ YouTube." });
+    if (!String(ch.source_handle || "").trim()) return res.status(400).json({ message: "Kênh chưa điền “Nguồn kênh chính” (@handle của kênh nguồn)." });
+    const sortBy = req.body?.sortBy === "newest" ? "newest" : "views";
+    const key = await loadKey();
+    if (!key) return res.status(400).json({ message: "Hệ thống chưa có API key YouTube. Quản trị viên cần thêm ở tab Cấu hình → API key YouTube.", code: "no-key" });
+    let videos;
+    try { videos = await YT.fetchSourceVideos({ key, handle: ch.source_handle, sortBy, fetchImpl }); }
+    catch (e) {
+      if (e instanceof YT.YtError) return res.status(e.status === 429 ? 429 : e.status >= 500 ? 502 : e.status).json({ message: e.message, code: e.code });
+      throw e;
+    }
+    const existing = (await all("SELECT url FROM channel_videos WHERE channel_id = ?", [ch.id])).map((r) => r.url);
+    const fresh = YT.pickNewUrls(existing, videos.map((v) => v.url));
+    if (fresh.length) {
+      const bad = await guardAdd(ch.id, fresh.length); if (bad) return res.status(400).json({ message: bad });
+      // Chia lô để một lần lấy kênh rất lớn không vượt giới hạn mỗi lần thêm
+      for (let i = 0; i < fresh.length; i += 2000) await insertVideos(ch.id, fresh.slice(i, i + 2000).map((url) => ({ url, b: "", c: "" })));
+    }
+    await audit(req, "videos-source", ch.user_id, ch.name, "Lấy URL từ " + ch.source_handle + ": thêm " + fresh.length + ", đã có " + (videos.length - fresh.length));
+    res.json({ added: fresh.length, skipped: videos.length - fresh.length, total: videos.length, });
   }, { lock: true }));
 
   return { initDb, MAX_PER_USER };

@@ -251,6 +251,7 @@
     <script src="/js/providers-view.js"></script>
     <script src="/js/notifications.js"></script>
     <script src="/js/telegram-view.js"></script>
+    <script src="/js/youtube-key-view.js"></script>
     <script>
       // ---------- Guard ----------
       let me = Auth.user();
@@ -286,6 +287,8 @@
           mount: (root) => { const v = ProvidersView.mount(root, { can }); return { reload: v.reload, action: { label: "Thêm nhà cung cấp", icon: "plus", run: () => v.add() } }; } },
         { id: "telegram", label: "Thông báo Telegram", sub: "Bot dùng chung để gửi cảnh báo", icon: "bell", can: (c) => c("telegram:manage"),
           mount: (root) => TelegramView.mountAdmin(root) },
+        { id: "youtube", label: "API key YouTube", sub: "Key dùng chung để lấy danh sách video từ kênh nguồn", icon: "key", can: (c) => c("youtube:manage"),
+          mount: (root) => YoutubeKeyView.mount(root) },
       ];
       const SET_KEY = "settings_section";
       function mountSettings() {

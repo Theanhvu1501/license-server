@@ -96,7 +96,7 @@ svg.ico { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: current
 }
 .tab-button .count { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--text-muted); background: var(--bg-primary); padding: 1px 8px; border-radius: 10px; }
 
-.content { flex: 1; min-width: 0; padding: var(--space-2xl); max-width: 1280px; width: 100%; margin: 0 auto; }
+.content { flex: 1; min-width: 0; padding: var(--space-2xl); max-width: none; width: 100%; margin: 0; }
 .tab-content { display: none; }
 .tab-content.active { display: block; animation: fade-in .2s ease; }
 @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }

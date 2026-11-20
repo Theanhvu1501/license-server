@@ -73,7 +73,7 @@
   // ---------------------------------------------------------------- khung chính
   window.ChannelsView = {
     mount(root, { admin = false } = {}) {
-      const st = { data: { channels: [], machines: [], users: [], limits: {} }, q: "", fUser: "", fMode: "", fState: "", sel: new Set(), loaded: false, busy: false, draft: null, collapsed: new Set() };
+      const st = { data: { channels: [], machines: [], users: [], limits: {} }, q: "", fUser: "", fMode: "", fState: "", sel: new Set(), loaded: false, busy: false, draft: null, collapsed: new Set(), cur: null, dirty: false };
       try { for (const k of JSON.parse(localStorage.getItem("cv_collapsed") || "[]")) st.collapsed.add(String(k)); } catch { /* không quan trọng */ }
       const saveCollapsed = () => { try { localStorage.setItem("cv_collapsed", JSON.stringify([...st.collapsed])); } catch { /* ignore */ } };
       const byId = (id) => st.data.channels.find((c) => c.id === id);
@@ -92,8 +92,13 @@
           <button type="button" class="btn btn-secondary" id="cv-history">${icon("clock")}Lịch sử thay đổi</button>
           <span class="cv-count muted" id="cv-count"></span>
         </div>
-        <div id="cv-bulk" class="cv-bulk hidden" role="region" aria-label="Thao tác hàng loạt"></div>
-        <div id="cv-groups"></div>
+        <div class="cv-layout" id="cv-layout">
+          <div class="cv-main">
+            <div id="cv-bulk" class="cv-bulk hidden" role="region" aria-label="Thao tác hàng loạt"></div>
+            <div id="cv-groups"></div>
+          </div>
+          <aside class="cv-side" id="cv-side" aria-label="Chi tiết kênh"></aside>
+        </div>
         <div id="cv-modals"></div>`;
       const $q = $id("cv-q");
 
@@ -115,24 +120,18 @@
       }
 
       const modeChip = (m) => `<span class="chip">${esc(MODE_LABEL[m] || m)}</span>`;
+      // Một dòng gọn: bấm vào dòng để mở thông tin kênh ở khung bên cạnh
       function rowHtml(c) {
-        const w = c.warnings;
-        return `<tr data-id="${c.id}" class="${st.sel.has(c.id) ? "cv-selected" : ""}">
+        const w = c.warnings, cur = !!(st.cur && st.cur.id === c.id);
+        return `<tr data-id="${c.id}" tabindex="0" title="Bấm để xem và sửa kênh" class="cv-row${st.sel.has(c.id) ? " cv-selected" : ""}${cur ? " cv-current" : ""}"${cur ? ' aria-current="true"' : ""}>
           <td class="cv-c-sel"><input type="checkbox" class="cv-sel" data-id="${c.id}" aria-label="Chọn ${esc(c.name)}"${st.sel.has(c.id) ? " checked" : ""} /></td>
           <td><div class="cv-name"><strong>${esc(c.name)}</strong>${w.length ? `<span class="cv-warn" title="${esc(w.map((x) => x.message).join("\n"))}">${icon("alert")}${w.length}</span>` : ""}</div>
-            <div class="cv-sub">${admin ? `@${esc(c.ownerUsername)}` : ""}${admin && c.channelUrl ? " · " : ""}${c.channelUrl ? `<a href="${esc(c.channelUrl)}" target="_blank" rel="noopener noreferrer">link kênh</a>` : ""}</div></td>
+            <div class="cv-sub">${admin ? `@${esc(c.ownerUsername)}` : ""}${admin && c.uploadEnabled ? " · " : ""}${c.uploadEnabled ? "tự upload" : "chỉ render"}</div></td>
           <td><button type="button" class="cv-switch" role="switch" aria-checked="${c.enabled}" aria-label="Bật kênh ${esc(c.name)}" data-act="toggle" data-id="${c.id}"><i></i></button></td>
-          <td class="hide-sm">${c.uploadEnabled ? '<span class="badge badge-success plain">Tự upload</span>' : '<span class="badge plain">Chỉ render</span>'}</td>
           <td>${modeChip(c.renderMode)}</td>
-          <td class="num">${c.videosPerDay}</td>
-          <td class="hide-sm cv-times" title="${esc(c.postTimes)}">${c.postTimes ? esc(c.postTimes) : '<span class="muted">—</span>'}</td>
-          <td class="actions">
-            <button type="button" class="btn-icon warn" data-act="edit" data-id="${c.id}" title="Sửa" aria-label="Sửa ${esc(c.name)}">${icon("edit")}</button>
-            <button type="button" class="btn-icon" data-act="videos" data-id="${c.id}" title="Danh sách video" aria-label="Danh sách video của ${esc(c.name)}">${icon("film")}</button>
-            <button type="button" class="btn-icon ok" data-act="clone" data-id="${c.id}" title="Nhân bản" aria-label="Nhân bản ${esc(c.name)}">${icon("copy")}</button>
-            <button type="button" class="btn-icon danger" data-act="del" data-id="${c.id}" title="Xóa" aria-label="Xóa ${esc(c.name)}">${icon("trash")}</button>
-          </td></tr>`;
+          <td class="num hide-sm">${c.videosPerDay}</td></tr>`;
       }
+
       // Một khối cho mỗi máy (kèm khối "Chưa gán máy"), kênh nằm trong khối của máy chạy nó.
       const filtering = () => !!(st.q.trim() || st.fMode || st.fState);
       function groupsOf(rows) {
@@ -168,7 +167,7 @@
             ${m ? `<button type="button" class="btn btn-secondary btn-sm" data-gact="add" data-m="${esc(g.key)}">${icon("plus")}Thêm kênh</button><button type="button" class="btn btn-secondary btn-sm" data-gact="import" data-m="${esc(g.key)}" title="Nhập kênh từ file Excel vào máy này">${icon("upload")}Nhập Excel</button>` : ""}</div>
         </div>`;
         const body = !open ? "" : rows.length
-          ? `<div class="table-wrap"><table class="cv-table"><thead><tr><th class="cv-c-sel"></th><th>Kênh</th><th>Bật</th><th class="hide-sm">Upload</th><th>Kiểu render</th><th>Video/ngày</th><th class="hide-sm">Giờ đăng</th><th></th></tr></thead><tbody>${rows.map(rowHtml).join("")}</tbody></table></div>`
+          ? `<div class="table-wrap"><table class="cv-table"><thead><tr><th class="cv-c-sel"></th><th>Kênh</th><th>Bật</th><th>Kiểu render</th><th class="hide-sm">Video/ngày</th></tr></thead><tbody>${rows.map(rowHtml).join("")}</tbody></table></div>`
           : `<div class="cv-gempty">${icon("film")}<div><strong>Máy này chưa có kênh nào</strong><span>Bấm “Thêm kênh” hoặc “Nhập Excel” để đưa kênh vào máy này.</span></div></div>`;
         return `<section class="card cv-group${open ? "" : " closed"}${m && !m.online && m.status === "active" ? " off" : ""}" data-m="${esc(g.key)}">${head}${body}</section>`;
       }
@@ -190,7 +189,6 @@
         el.innerHTML = `<strong>${n} kênh đã chọn</strong>
           <button type="button" class="btn btn-secondary btn-sm" data-bulk="on">Bật</button>
           <button type="button" class="btn btn-secondary btn-sm" data-bulk="off">Tắt</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-bulk="set">${icon("settings")}Đặt thông số chung…</button>
           <button type="button" class="btn btn-secondary btn-sm" data-bulk="move">Chuyển máy…</button>
           <button type="button" class="btn btn-danger btn-sm" data-bulk="del">${icon("trash")}Xóa</button>
           <button type="button" class="btn btn-secondary btn-sm" data-bulk="clear">Bỏ chọn</button>`;
@@ -200,7 +198,7 @@
         try {
           const d = await api("/api/channel-configs");
           st.data = { channels: d.channels, machines: d.machines, users: d.users || [], limits: d.limits || {} };
-          st.loaded = true; fillFilters(); renderList();
+          st.loaded = true; fillFilters(); renderList(); syncSide();
           if (showToast) toast("Đã làm mới");
         } catch (e) { toast(e.message, "error"); if (!st.loaded) $id("cv-groups").innerHTML = `<div class="card"><div class="empty">${icon("alert")}<strong>Không tải được</strong>${esc(e.message)}</div></div>`; }
       }
@@ -225,14 +223,77 @@
         return `${withNone ? `<option value="">(Chưa gán máy)</option>` : ""}${ms.map((m) => `<option value="${esc(m.machine_id)}"${m.machine_id === cur ? " selected" : ""}>${esc(machineName(m))}${m.hostname && m.note ? " · " + esc(m.note) : ""}</option>`).join("")}`;
       };
 
-      // ---------------------------------------------------------------- Thêm / sửa
-      function openEdit(c, defMachineId) {
-        const isNew = !c;
-        const dm = defMachineId ? st.data.machines.find((m) => m.machine_id === defMachineId) : null;
-        const rec = c || { ...S.defaultRecord(), userId: dm ? dm.user_id : Number(st.fUser) || (admin ? (st.data.users[0]?.id || 0) : (st.data.machines[0]?.user_id || 0)), machineId: dm ? dm.machine_id : (st.data.machines.length === 1 ? st.data.machines[0].machine_id : null), params: {} };
-        st.draft = { rec, id: c?.id || null, version: c?.version, raw: rawOf(rec), machineId: rec.machineId || "", userId: rec.userId };
-        renderEdit(isNew);
+      // ---------------------------------------------------------------- Khung chi tiết kênh (bên cạnh danh sách)
+      const sideEl = () => $id("cv-side");
+      const isNarrow = () => window.matchMedia("(max-width: 1100px)").matches;
+      const curChannel = () => (st.cur && st.cur.id !== "new" ? byId(st.cur.id) : null);
+      function setLayout() {
+        $id("cv-layout").classList.toggle("has-side", !!st.cur);
+        document.body.classList.toggle("cv-side-open", !!st.cur && isNarrow());
       }
+      async function confirmLeave() {
+        if (!st.dirty) return true;
+        return confirmDialog({ title: "Bỏ thay đổi chưa lưu?", message: "Kênh đang sửa có thay đổi chưa lưu. Rời đi sẽ mất các thay đổi đó.", confirmText: "Bỏ thay đổi" });
+      }
+      async function selectChannel(id, tab = "cfg") {
+        if (st.cur && st.cur.id === id) return;
+        if (!(await confirmLeave())) return;
+        st.dirty = false; st.draft = null; st.cur = { id, tab }; renderSide(); renderList();
+      }
+      async function openNew(defMachineId) {
+        if (!(await confirmLeave())) return;
+        st.dirty = false; st.draft = null; st.cur = { id: "new", tab: "cfg", defM: defMachineId || "" }; renderSide(); renderList();
+      }
+      async function closeSide() {
+        if (!(await confirmLeave())) return;
+        st.dirty = false; st.draft = null; st.cur = null; renderSide(); renderList();
+      }
+      function makeDraft(c) {
+        if (c) return { key: String(c.id), rec: c, id: c.id, version: c.version, raw: rawOf(c), machineId: c.machineId || "", userId: c.userId };
+        const dm = st.cur.defM ? st.data.machines.find((m) => m.machine_id === st.cur.defM) : null;
+        const rec = { ...S.defaultRecord(), userId: dm ? dm.user_id : Number(st.fUser) || (admin ? (st.data.users[0]?.id || 0) : (st.data.machines[0]?.user_id || 0)), machineId: dm ? dm.machine_id : (st.data.machines.length === 1 ? st.data.machines[0].machine_id : null), params: {} };
+        return { key: "new:" + (st.cur.defM || ""), rec, id: null, version: undefined, raw: rawOf(rec), machineId: rec.machineId || "", userId: rec.userId };
+      }
+      function renderHead() {
+        const c = curChannel(), isNew = st.cur.id === "new";
+        const m = c ? st.data.machines.find((x) => x.machine_id === c.machineId) : null;
+        const sub = isNew ? "Cấu hình render và lịch đăng của kênh mới" : [admin ? "@" + c.ownerUsername : "", m ? machineName(m) : "Chưa gán máy"].filter(Boolean).join(" · ");
+        $id("cv-phead").innerHTML = `<div class="cv-ptitle"><strong>${esc(isNew ? "Thêm kênh" : c.name)}</strong><span>${esc(sub)}</span></div>
+          <div class="cv-pbtns">${isNew ? "" : `<button type="button" class="btn-icon ok" data-p="clone" title="Nhân bản kênh" aria-label="Nhân bản kênh">${icon("copy")}</button><button type="button" class="btn-icon danger" data-p="del" title="Xóa kênh" aria-label="Xóa kênh">${icon("trash")}</button>`}<button type="button" class="btn-icon" data-p="close" title="Đóng (Esc)" aria-label="Đóng khung chi tiết">${icon("x")}</button></div>`;
+      }
+      function renderTabs() {
+        const isNew = st.cur.id === "new", box = $id("cv-ptabs");
+        box.classList.toggle("hidden", isNew);
+        box.innerHTML = isNew ? "" : [["cfg", "Cấu hình", "settings"], ["vid", "Video", "film"]].map(([k, t, ic]) => `<button type="button" role="tab" aria-selected="${st.cur.tab === k}" data-ptab="${k}" class="${st.cur.tab === k ? "active" : ""}">${icon(ic)}${t}</button>`).join("");
+      }
+      function renderBody() {
+        // Thay phần tử mới mỗi lần để các trình nghe sự kiện của lần dựng trước không bị cộng dồn
+        const old = $id("cv-pbody"), body = old.cloneNode(false); old.replaceWith(body);
+        const c = curChannel(), isNew = st.cur.id === "new";
+        if (!isNew && st.cur.tab === "vid") return mountVideos(body, c);
+        renderCfg(isNew);
+        if (isNew) setTimeout(() => $id("cvf-name")?.focus(), 60);
+      }
+      function renderSide() {
+        const el = sideEl(); setLayout();
+        if (!st.cur) { el.innerHTML = ""; return; }
+        if (st.cur.id !== "new" && !curChannel()) { st.cur = null; st.dirty = false; st.draft = null; el.innerHTML = ""; setLayout(); return; }
+        el.innerHTML = `<div class="cv-phead" id="cv-phead"></div><div class="seg cv-ptabs" id="cv-ptabs" role="tablist"></div><div class="cv-pbody" id="cv-pbody"></div>`;
+        renderHead(); renderTabs(); renderBody();
+      }
+      // Sau mỗi lần tải lại dữ liệu: cập nhật khung đang mở nhưng không làm mất những gì người dùng đang gõ dở
+      function syncSide() {
+        if (!st.cur || st.cur.id === "new") return;
+        const c = byId(st.cur.id);
+        if (!c) { st.cur = null; st.dirty = false; st.draft = null; renderSide(); renderList(); return; }
+        if (st.dirty && st.draft && st.draft.id === c.id) {
+          st.draft.version = c.version; const v = c.enabled ? "1" : "0"; st.draft.raw.enabled = v;
+          const el = $id("cvf-enabled"); if (el) el.value = v;
+          renderHead(); return;
+        }
+        if (st.cur.tab === "cfg") { st.draft = null; renderSide(); } else renderHead();
+      }
+
       function formBody(isNew) {
         const d = st.draft, raw = d.raw, mode = raw.renderMode || "topTransparent";
         const core = (k) => S.fieldByKey(k);
@@ -240,10 +301,8 @@
         const modeInfo = S.MODES.find((m) => m.id === mode);
         return `
           ${isNew && admin ? `<div class="form-group"><label for="cv-owner">Người dùng sở hữu kênh</label><select id="cv-owner">${st.data.users.map((u) => `<option value="${u.id}"${u.id === d.userId ? " selected" : ""}>${esc(u.display_name || u.username)} (@${esc(u.username)})</option>`).join("")}</select></div>` : ""}
-          <div class="form-row">
-            ${fieldBox(core("name"), raw.name, "cvf-", false)}
-            <div class="form-group"><label for="cv-mach">Máy chạy kênh này</label><select id="cv-mach">${machineOptions(d.userId, d.machineId)}</select><div class="cv-help">App trên máy này sẽ lấy cấu hình của kênh.</div></div>
-          </div>
+          ${fieldBox(core("name"), raw.name, "cvf-", false)}
+          <div class="form-group"><label for="cv-mach">Máy chạy kênh này</label><select id="cv-mach">${machineOptions(d.userId, d.machineId)}</select><div class="cv-help">App trên máy này sẽ lấy cấu hình của kênh.</div></div>
           <div class="form-row">
             ${fieldBox(core("enabled"), raw.enabled, "cvf-", false)}
             ${fieldBox(core("uploadEnabled"), raw.uploadEnabled, "cvf-", false)}
@@ -252,10 +311,8 @@
             ${fieldBox(core("videosPerDay"), raw.videosPerDay, "cvf-", false)}
             ${fieldBox(core("videoSource"), raw.videoSource, "cvf-", false)}
           </div>
-          <div class="form-row">
-            ${fieldBox(core("sourceHandle"), raw.sourceHandle, "cvf-", false)}
-            ${fieldBox(core("postTimes"), raw.postTimes, "cvf-", false)}
-          </div>
+          ${fieldBox(core("sourceHandle"), raw.sourceHandle, "cvf-", false)}
+          ${fieldBox(core("postTimes"), raw.postTimes, "cvf-", false)}
           <div class="form-row">
             ${fieldBox(core("gpmProfileId"), raw.gpmProfileId, "cvf-", false)}
             ${fieldBox(core("monetized"), raw.monetized, "cvf-", false)}
@@ -269,35 +326,42 @@
           ${modeFs.length ? `<div class="form-row cv-modegrid">${modeFs.map((f) => fieldBox(f, raw[f.key], "cvf-", true)).join("")}</div>` : `<div class="cv-help">Kiểu này không có thông số riêng.</div>`}
           <div class="cv-note">${icon("lock")}<span>Tài khoản Gmail, mật khẩu và user/mật khẩu proxy chỉ nhập trong app VidMaster, không lưu trên web. Đường dẫn file (ảnh khung, hiệu ứng…) là đường dẫn trên máy chạy kênh.</span></div>`;
       }
-      function renderEdit(isNew) {
-        const d = st.draft;
-        const m = showModal("cv-edit", {
-          title: isNew ? "Thêm kênh" : `Sửa kênh ${d.rec.name}`, sub: isNew ? "Cấu hình render và lịch đăng của kênh" : (admin ? `@${d.rec.ownerUsername || ""}` : ""),
-          body: formBody(isNew), footer: `<button type="button" class="btn btn-secondary" data-cancel>Hủy</button><button type="submit" class="btn btn-primary" id="cv-save">${isNew ? "Tạo kênh" : "Lưu thay đổi"}</button>`,
-        });
-        const form = m.querySelector("form");
+      function renderCfg(isNew) {
+        const c = curChannel();
+        const key = isNew ? "new:" + (st.cur.defM || "") : String(c.id);
+        if (!st.draft || st.draft.key !== key) st.draft = makeDraft(c);
+        const d = st.draft, body = $id("cv-pbody"), keep = body.scrollTop;
+        body.innerHTML = `<form id="cv-form" autocomplete="off" novalidate>${formBody(isNew)}<div class="cv-pfoot">${isNew ? `<button type="button" class="btn btn-secondary" data-p="close">Hủy</button>` : ""}<button type="submit" class="btn btn-primary" id="cv-save">${isNew ? "Tạo kênh" : "Lưu thay đổi"}</button></div></form>`;
+        body.scrollTop = keep;
+        const form = $id("cv-form");
         const sync = () => { d.raw = { ...d.raw, ...readControls(form) }; d.machineId = ($id("cv-mach") || {}).value || ""; };
+        form.addEventListener("input", () => { st.dirty = true; });
         form.onchange = (e) => {
-          if (e.target.id === "cv-owner") { sync(); d.userId = Number(e.target.value); d.machineId = ""; return renderEdit(isNew); }
-          if (e.target.dataset.k === "renderMode") { sync(); renderEdit(isNew); $id("cvf-renderMode")?.focus(); }
+          st.dirty = true;
+          if (e.target.id === "cv-owner") { sync(); d.userId = Number(e.target.value); d.machineId = ""; return renderCfg(isNew); }
+          if (e.target.dataset.k === "renderMode") { sync(); renderCfg(isNew); $id("cvf-renderMode")?.focus(); }
         };
         form.onsubmit = async (e) => {
           e.preventDefault(); sync();
-          const body = typed(d.raw);
+          const out = typed(d.raw);
           // Chỉ gửi tham số của kiểu đang chọn; tham số của kiểu khác giữ nguyên trên server
-          const keep = new Set([...S.CORE_KEYS, "name", ...S.modeFields(d.raw.renderMode).map((f) => f.key)]);
-          for (const k of Object.keys(body)) if (!keep.has(k)) delete body[k];
-          if (d.raw.renderMode !== "composer") delete body.presetName;
-          body.machineId = d.machineId || null;
+          const keepK = new Set([...S.CORE_KEYS, "name", ...S.modeFields(d.raw.renderMode).map((f) => f.key)]);
+          for (const k of Object.keys(out)) if (!keepK.has(k)) delete out[k];
+          if (d.raw.renderMode !== "composer") delete out.presetName;
+          out.machineId = d.machineId || null;
           const btn = $id("cv-save"); busyBtn(btn, true, "Đang lưu…");
           try {
-            if (isNew) { if (admin) body.userId = d.userId; await api("/api/channel-configs", { method: "POST", body: JSON.stringify(body) }); toast("Đã tạo kênh"); }
-            else { body.version = d.version; await api(`/api/channel-configs/${d.id}`, { method: "PUT", body: JSON.stringify(body) }); toast("Đã lưu"); }
-            closeModal("cv-edit"); await load();
-          } catch (err) { toast(err.message, "error"); if (/vừa được sửa/.test(err.message)) { closeModal("cv-edit"); load(); } }
-          finally { busyBtn(btn, false); }
+            let saved;
+            if (isNew) { if (admin) out.userId = d.userId; saved = await api("/api/channel-configs", { method: "POST", body: JSON.stringify(out) }); toast("Đã tạo kênh"); }
+            else { out.version = d.version; saved = await api(`/api/channel-configs/${d.id}`, { method: "PUT", body: JSON.stringify(out) }); toast("Đã lưu"); }
+            st.dirty = false; st.draft = null;
+            if (isNew) st.cur = { id: saved.id, tab: "cfg" };
+            await load();
+          } catch (err) {
+            toast(err.message, "error");
+            if (/vừa được sửa/.test(err.message)) { st.dirty = false; st.draft = null; await load(); }
+          } finally { busyBtn(btn, false); }
         };
-        setTimeout(() => $id("cvf-name")?.focus(), 60);
       }
 
       // ---------------------------------------------------------------- Nhân bản
@@ -335,35 +399,24 @@
         };
       }
 
-      // ---------------------------------------------------------------- Đặt thông số hàng loạt
-      function openBulkSet(focusMove) {
-        const ids = [...st.sel], rows = ids.map(byId).filter(Boolean);
+      // ---------------------------------------------------------------- Chuyển máy hàng loạt
+      // Dùng id RIÊNG "cv-move": trước đây dùng chung id "cv-bulk" với thanh thao tác nên hộp thoại bị chèn vào thanh đó và không đóng được.
+      function openMove() {
+        const rows = [...st.sel].map(byId).filter(Boolean);
         const owners = new Set(rows.map((r) => r.userId));
-        const fields = S.FIELDS.filter((f) => !BULK_SKIP.has(f.key) && f.key !== "renderMode" || f.key === "renderMode");
-        const groupHtml = (title, list) => `<div class="cv-sep">${esc(title)}</div>${list.map((f) => `<div class="cv-bulkrow"><label class="cv-chk"><input type="checkbox" data-use="${f.key}" /><span>${esc(f.label)}</span></label><div class="cv-bulkval">${control(f, "", "bk-", f.section === "mode")}</div></div>`).join("")}`;
-        const core = fields.filter((f) => f.section === "core" && f.key !== "presetName");
-        const modeGroups = S.MODES.map((mo) => ({ mo, list: S.modeFields(mo.id).filter((f) => f.section === "mode" && f.modes[0] === mo.id) })).filter((g) => g.list.length);
-        const m = showModal("cv-bulk", {
-          title: focusMove ? "Chuyển máy" : "Đặt thông số chung", sub: `Áp cho ${rows.length} kênh đã chọn. Chỉ các mục được tích mới thay đổi.`, iconName: "settings",
-          body: `${owners.size === 1 ? `<div class="cv-bulkrow"><label class="cv-chk"><input type="checkbox" id="bk-usemach"${focusMove ? " checked" : ""} /><span>Máy chạy</span></label><div class="cv-bulkval"><select id="bk-mach">${machineOptions([...owners][0], "")}</select></div></div>` : `<div class="cv-help">Các kênh thuộc nhiều người dùng nên không chuyển máy chung được.</div>`}
-            ${groupHtml("Thông số chung", core)}${modeGroups.map((g) => groupHtml(`Riêng kiểu “${g.mo.label}”`, g.list)).join("")}`,
-          footer: `<button type="button" class="btn btn-secondary" data-cancel>Hủy</button><button type="submit" class="btn btn-primary" id="bk-go">Áp dụng cho ${rows.length} kênh</button>`,
+        if (!rows.length) return;
+        if (owners.size !== 1) return toast("Các kênh đã chọn thuộc nhiều người dùng, không chuyển chung một máy được", "error");
+        const m = showModal("cv-move", {
+          title: "Chuyển máy", sub: `Chuyển ${rows.length} kênh đã chọn sang máy khác`, iconName: "machine", wide: false,
+          body: `<div class="form-group"><label for="mv-mach">Máy chạy</label><select id="mv-mach">${machineOptions([...owners][0], "")}</select><div class="cv-help">Chọn “Chưa gán máy” để gỡ kênh khỏi máy hiện tại.</div></div>`,
+          footer: `<button type="button" class="btn btn-secondary" data-cancel>Hủy</button><button type="submit" class="btn btn-primary" id="mv-go">Chuyển ${rows.length} kênh</button>`,
         });
-        // Tích tự động khi người dùng sửa giá trị
-        m.addEventListener("input", (e) => { const k = e.target.dataset?.k; if (k) { const cb = m.querySelector(`[data-use="${k}"]`); if (cb) cb.checked = true; } if (e.target.id === "bk-mach") $id("bk-usemach").checked = true; });
-        m.addEventListener("change", (e) => { const k = e.target.dataset?.k; if (k) { const cb = m.querySelector(`[data-use="${k}"]`); if (cb) cb.checked = true; } if (e.target.id === "bk-mach") $id("bk-usemach").checked = true; });
         m.querySelector("form").onsubmit = async (e) => {
           e.preventDefault();
-          const set = {};
-          m.querySelectorAll("[data-use]:checked").forEach((cb) => { const k = cb.dataset.use; const el = m.querySelector(`[data-k="${k}"]`); set[k] = el.value; });
-          const body = { ids, set: typed(set) };
-          const useMach = $id("bk-usemach")?.checked;
-          if (useMach) body.machineId = $id("bk-mach").value || null;
-          if (!Object.keys(set).length && !useMach) return toast("Hãy tích ít nhất một mục cần đặt", "error");
-          const btn = $id("bk-go"); busyBtn(btn, true, "Đang áp dụng…");
+          const btn = $id("mv-go"); busyBtn(btn, true, "Đang chuyển…");
           try {
-            const r = await api("/api/channel-configs/bulk", { method: "POST", body: JSON.stringify(body) });
-            closeModal("cv-bulk"); toast(r.changed ? `Đã cập nhật ${r.changed}/${r.total} kênh` : "Không có gì thay đổi"); await load();
+            const r = await api("/api/channel-configs/bulk", { method: "POST", body: JSON.stringify({ ids: rows.map((x) => x.id), machineId: $id("mv-mach").value || null }) });
+            closeModal("cv-move"); toast(r.changed ? `Đã chuyển ${r.changed} kênh` : "Không có gì thay đổi"); await load();
           } catch (err) { toast(err.message, "error"); } finally { busyBtn(btn, false); }
         };
       }
@@ -388,27 +441,30 @@
         if (b === "đã tải") return ["Đã tải", ""];
         return ["Chưa làm", ""];
       }
-      function openVideos(c) {
+      function mountVideos(m, c) {
         const vs = { f: "all", q: "", page: 0, per: 100, sel: new Set(), data: null, busy: false };
-        const m = showModal("cv-vid", {
-          title: `Video của ${c.name}`, sub: "Danh sách video nguồn và trạng thái từng video (thay cho tab của kênh trong Sheet)", iconName: "film",
-          body: `<div id="vv-sum" class="vv-sum"></div>
-            <div class="toolbar vv-bar"><div class="search"><input type="text" id="vv-q" placeholder="Tìm trong danh sách…" aria-label="Tìm video" autocomplete="off" /></div>
-              <select id="vv-f" aria-label="Lọc trạng thái">${VF.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></div>
-            <div class="vv-acts">
-              <button type="button" class="btn btn-secondary btn-sm" id="vv-add">${icon("plus")}Dán danh sách</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="vv-imp">${icon("upload")}Nhập từ Excel</button>
-              <span class="vv-sp"></span>
-              <button type="button" class="btn btn-secondary btn-sm" data-vact="reset" title="Xóa trạng thái để làm lại từ đầu">Làm lại</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-vact="retry-upload" title="Đăng lại các video lỗi upload">Đăng lại</button>
-              <button type="button" class="btn btn-danger btn-sm" data-vact="delete">${icon("trash")}Xóa</button>
-            </div>
-            <div id="vv-scope" class="vv-scope muted"></div>
-            <div class="cv-tbl vv-tbl"><table><thead><tr><th class="cv-c-sel"><input type="checkbox" id="vv-all" aria-label="Chọn cả trang" /></th><th>Video</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead><tbody id="vv-body"></tbody></table></div>
-            <div class="vv-pager"><button type="button" class="btn btn-secondary btn-sm" id="vv-prev">Trước</button><span id="vv-pg" class="muted"></span><button type="button" class="btn btn-secondary btn-sm" id="vv-next">Sau</button></div>
-            <div id="vv-panel"></div>`,
-          footer: `<button type="button" class="btn btn-secondary" data-cancel>Đóng</button>`,
-        });
+        const canFetch = c.videoSource !== "local" && !!String(c.sourceHandle || "").trim();
+        const srcNote = c.videoSource === "local" ? "Kênh dùng video có sẵn trên máy: app tự quét thư mục inputs của kênh."
+          : c.sourceHandle ? `Kênh nguồn: <b>${esc(c.sourceHandle)}</b>` : "Chưa có “Nguồn kênh chính”. Điền ở tab Cấu hình để lấy URL.";
+        m.innerHTML = `<div class="vv-src">
+            <div class="vv-srcinfo">${icon("download")}<span>${srcNote}</span></div>
+            <div class="vv-srcrow"><select id="vv-sort" aria-label="Cách sắp xếp video nguồn"${canFetch ? "" : " disabled"}><option value="views">Nhiều view nhất</option><option value="newest">Mới nhất</option></select>
+              <button type="button" class="btn btn-primary btn-sm" id="vv-fetch"${canFetch ? "" : " disabled"}>${icon("download")}Lấy URL nguồn</button></div></div>
+          <div id="vv-sum" class="vv-sum"></div>
+          <div class="toolbar vv-bar"><div class="search"><input type="text" id="vv-q" placeholder="Tìm trong danh sách…" aria-label="Tìm video" autocomplete="off" /></div>
+            <select id="vv-f" aria-label="Lọc trạng thái">${VF.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></div>
+          <div class="vv-acts">
+            <button type="button" class="btn btn-secondary btn-sm" id="vv-add">${icon("plus")}Dán danh sách</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="vv-imp">${icon("upload")}Nhập Excel</button>
+            <span class="vv-sp"></span>
+            <button type="button" class="btn btn-secondary btn-sm" data-vact="reset" title="Xóa trạng thái để làm lại từ đầu">Làm lại</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-vact="retry-upload" title="Đăng lại các video lỗi upload">Đăng lại</button>
+            <button type="button" class="btn btn-danger btn-sm" data-vact="delete">${icon("trash")}Xóa</button>
+          </div>
+          <div id="vv-scope" class="vv-scope muted"></div>
+          <div class="cv-tbl vv-tbl"><table><thead><tr><th class="cv-c-sel"><input type="checkbox" id="vv-all" aria-label="Chọn cả trang" /></th><th>Video</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead><tbody id="vv-body"></tbody></table></div>
+          <div class="vv-pager"><button type="button" class="btn btn-secondary btn-sm" id="vv-prev">Trước</button><span id="vv-pg" class="muted"></span><button type="button" class="btn btn-secondary btn-sm" id="vv-next">Sau</button></div>
+          <div id="vv-panel"></div>`;
         const body = m.querySelector("#vv-body"), panel = m.querySelector("#vv-panel");
         const filterKey = () => vs.f;
         function paint() {
@@ -512,6 +568,16 @@
             } catch (err) { toast(err.message, "error"); } finally { busyBtn(btn, false); }
           };
         };
+        // Lấy URL từ kênh nguồn (YouTube Data API, key lưu mã hóa trên máy chủ)
+        m.querySelector("#vv-fetch").onclick = async () => {
+          const btn = m.querySelector("#vv-fetch"); busyBtn(btn, true, "Đang lấy… có thể mất vài chục giây");
+          try {
+            const r = await api(`/api/channel-configs/${c.id}/source-urls`, { method: "POST", body: JSON.stringify({ sortBy: m.querySelector("#vv-sort").value }) });
+            toast(r.added ? `Đã thêm ${r.added} video mới${r.skipped ? ` (${r.skipped} đã có)` : ""}` : `Không có video mới (${r.total} video đều đã có)`);
+            vs.page = 0; await load();
+          } catch (err) { toast(err.message, "error"); }
+          finally { busyBtn(btn, false); }
+        };
         load();
       }
 
@@ -521,7 +587,7 @@
         try {
           const q = admin && st.fUser ? `?userId=${encodeURIComponent(st.fUser)}` : "";
           const rows = await api("/api/channel-configs/history" + q);
-          const ACT = { create: "Tạo", update: "Sửa", delete: "Xóa", clone: "Nhân bản", import: "Nhập file", "bulk-update": "Sửa hàng loạt", "bulk-delete": "Xóa hàng loạt", "videos-add": "Thêm video", "videos-import": "Nhập video", "videos-reset": "Làm lại video", "videos-retry-upload": "Đăng lại video", "videos-delete": "Xóa video" };
+          const ACT = { create: "Tạo", update: "Sửa", delete: "Xóa", clone: "Nhân bản", import: "Nhập file", "bulk-update": "Sửa hàng loạt", "bulk-delete": "Xóa hàng loạt", "videos-add": "Thêm video", "videos-import": "Nhập video", "videos-reset": "Làm lại video", "videos-retry-upload": "Đăng lại video", "videos-delete": "Xóa video", "videos-source": "Lấy URL nguồn", "youtube-key-set": "Đặt API key YouTube", "youtube-key-delete": "Xóa API key YouTube" };
           m.querySelector(".modal-body").innerHTML = rows.length ? `<div class="cv-hist">${rows.map((r) => `<div class="cv-hrow"><div class="cv-hmeta"><span class="chip">${esc(ACT[r.action] || r.action)}</span><strong>${esc(r.channel_name || "")}</strong><span class="muted">${esc(r.actor_name || "")} · ${esc(fmtDate(r.ts))}</span></div>${r.detail ? `<div class="cv-hdetail">${esc(r.detail)}</div>` : ""}</div>`).join("")}</div>`
             : `<div class="empty small">${icon("clock")}<strong>Chưa có thay đổi nào</strong></div>`;
         } catch (err) { m.querySelector(".modal-body").innerHTML = `<div class="empty small">${icon("alert")}${esc(err.message)}</div>`; }
@@ -648,35 +714,57 @@
       }
       async function del(c) {
         if (!(await confirmDialog({ title: `Xóa kênh ${c.name}?`, message: "Cấu hình kênh này sẽ bị xóa khỏi web. Không ảnh hưởng tới kênh YouTube và file trên máy.", confirmText: "Xóa kênh" }))) return;
-        try { await api(`/api/channel-configs/${c.id}`, { method: "DELETE" }); toast("Đã xóa kênh"); st.sel.delete(c.id); await load(); } catch (e) { toast(e.message, "error"); }
+        try { await api(`/api/channel-configs/${c.id}`, { method: "DELETE" }); toast("Đã xóa kênh"); st.sel.delete(c.id); if (st.cur && st.cur.id === c.id) { st.cur = null; st.dirty = false; st.draft = null; renderSide(); } await load(); } catch (e) { toast(e.message, "error"); }
       }
       root.addEventListener("click", async (e) => {
-        const b = e.target.closest("[data-act]");
-        if (b) { const c = byId(Number(b.dataset.id)); if (!c) return;
-          if (b.dataset.act === "edit") return openEdit(c);
-          if (b.dataset.act === "clone") return openClone(c);
-          if (b.dataset.act === "videos") return openVideos(c);
-          if (b.dataset.act === "del") return del(c);
-          if (b.dataset.act === "toggle") return toggle(c, b); }
+        // Công tắc bật/tắt ngay trong danh sách
+        const sw = e.target.closest('[data-act="toggle"]');
+        if (sw) { const c = byId(Number(sw.dataset.id)); if (c) toggle(c, sw); return; }
+        // Nút trong khung chi tiết
+        const p = e.target.closest("[data-p]");
+        if (p) {
+          const act = p.dataset.p, c = curChannel();
+          if (act === "close") return closeSide();
+          if (act === "clone" && c) return openClone(c);
+          if (act === "del" && c) return del(c);
+          return;
+        }
+        const pt = e.target.closest("[data-ptab]");
+        if (pt && st.cur && st.cur.id !== "new") { st.cur.tab = pt.dataset.ptab; renderTabs(); renderBody(); return; }
         const tg = e.target.closest(".cv-gtoggle");
         if (tg) { const k = tg.dataset.g; st.collapsed.has(k) ? st.collapsed.delete(k) : st.collapsed.add(k); saveCollapsed(); return renderList(); }
         const ga = e.target.closest("[data-gact]");
-        if (ga) { if (ga.dataset.gact === "add") return openEdit(null, ga.dataset.m); if (ga.dataset.gact === "import") return openImport(ga.dataset.m); }
+        if (ga) { if (ga.dataset.gact === "add") return openNew(ga.dataset.m); if (ga.dataset.gact === "import") return openImport(ga.dataset.m); }
         const bk = e.target.closest("[data-bulk]");
         if (bk) {
           const a = bk.dataset.bulk;
           if (a === "on") return bulkQuick(true);
           if (a === "off") return bulkQuick(false);
-          if (a === "set") return openBulkSet(false);
-          if (a === "move") return openBulkSet(true);
+          if (a === "move") return openMove();
           if (a === "clear") { st.sel.clear(); return renderList(); }
           if (a === "del") {
             const rows = [...st.sel].map(byId).filter(Boolean);
-            if (!(await confirmDialog({ title: `Xóa ${rows.length} kênh?`, message: rows.slice(0, 8).map((r) => r.name).join(", ") + (rows.length > 8 ? "…" : ""), confirmText: "Xóa" }))) return;
-            try { const r = await api("/api/channel-configs/bulk-delete", { method: "POST", body: JSON.stringify({ ids: [...st.sel] }) }); toast(`Đã xóa ${r.deleted} kênh`); st.sel.clear(); await load(); } catch (err) { toast(err.message, "error"); }
+            if (!(await confirmDialog({ title: `Xóa ${rows.length} kênh?`, message: rows.slice(0, 8).map((r) => esc(r.name)).join(", ") + (rows.length > 8 ? "…" : ""), confirmText: "Xóa" }))) return;
+            try {
+              const r = await api("/api/channel-configs/bulk-delete", { method: "POST", body: JSON.stringify({ ids: [...st.sel] }) });
+              toast(`Đã xóa ${r.deleted} kênh`); st.sel.clear(); await load();
+            } catch (err) { toast(err.message, "error"); }
           }
+          return;
         }
+        // Bấm vào dòng kênh -> mở thông tin ở khung bên cạnh
+        const row = e.target.closest("tr[data-id]");
+        if (row && !e.target.closest("a, input, button, label, select")) return selectChannel(Number(row.dataset.id));
       });
+      root.addEventListener("keydown", (e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target.matches("tr.cv-row")) { e.preventDefault(); selectChannel(Number(e.target.dataset.id)); }
+      });
+      // Esc đóng khung chi tiết (chỉ khi không có hộp thoại nào đang mở; chạy ở pha bắt để thấy trạng thái TRƯỚC khi Esc đóng hộp thoại)
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape" || !st.cur || root.offsetParent === null) return;
+        if (document.querySelector(".modal.active")) return;
+        closeSide();
+      }, true);
       root.addEventListener("change", (e) => {
         const t = e.target;
         if (t.classList.contains("cv-sel")) { const id = Number(t.dataset.id); t.checked ? st.sel.add(id) : st.sel.delete(id); return renderList(); }
@@ -686,7 +774,8 @@
         if (t.id === "cv-state") { st.fState = t.value; return renderList(); }
       });
       $q.addEventListener("input", () => { st.q = $q.value; renderList(); });
-      $id("cv-add").onclick = () => { if (admin && !st.data.users.length) return toast("Chưa có người dùng nào", "error"); openEdit(null); };
+      $id("cv-add").onclick = () => { if (admin && !st.data.users.length) return toast("Chưa có người dùng nào", "error"); openNew(); };
+      
       $id("cv-import").onclick = () => openImport();
       $id("cv-history").onclick = openHistory;
 
