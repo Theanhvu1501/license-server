@@ -377,7 +377,9 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
     httpServer.on("upgrade", async (req, socket, head) => {
       const reject = (code, text) => { try { socket.write(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\n\r\n`); } catch {} socket.destroy(); };
       try {
-        if (new URL(req.url, "http://x").pathname !== "/ws/agent") return reject(404, "Not Found");
+        const pathname = new URL(req.url, "http://x").pathname;
+        if (pathname === "/ws/web") return; // kết nối của trình duyệt: realtime.js xử lý
+        if (pathname !== "/ws/agent") return reject(404, "Not Found");
         const m = /^Bearer (\S{20,200})$/.exec(req.headers.authorization || "");
         if (!m) return reject(401, "Unauthorized");
         const machine = await get("SELECT machine_id, status FROM machines WHERE agent_token_hash = ?", [hashToken(m[1])]);
@@ -752,6 +754,8 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
   return {
     initDb, attach, pruneEvents, alertsForUser,
     isOnline: (machineId) => conns.has(machineId),
+    // Báo cho app trên máy này: cấu hình kênh đã đổi, hãy nạp lại. Chỉ là tín hiệu, app tự gọi API HTTP để lấy dữ liệu.
+    notifyMachine: (machineId) => { const ws = conns.get(machineId); if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "channels-changed" })); },
     // Thu hồi license / xóa máy thì ngắt kết nối giám sát luôn
     disconnect: (machineId, why = "disconnected") => conns.get(machineId)?.close(4004, why),
   };

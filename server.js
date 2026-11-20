@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const http = require("http");
 const createMonitor = require("./monitor");
+const createRealtime = require("./realtime");
 const createProviders = require("./providers");
 const createTelegram = require("./telegram");
 const createAppAuth = require("./app-auth");
@@ -385,7 +386,20 @@ function requireRole(...roles) {
 // Đăng nhập cho app VidMaster (tài khoản + mật khẩu + mã máy). Phải dựng TRƯỚC monitor vì claim token giám sát cần nó.
 const appAuth = createAppAuth({ app, get: dbGet, run: dbRun, all: dbAll, hashPassword, verifyPassword, getRolePermissions, jwtSecret: JWT_SECRET });
 const monitor = createMonitor({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, getPermissions: getRolePermissions, verifyAppToken: appAuth.verifyAppToken });
-const channels = createChannels({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, verifyAppToken: appAuth.verifyAppToken, isOnline: (id) => monitor.isOnline(id), lookupExpiry: (addr, o) => providers.findExpiry(addr, o) });
+// Tín hiệu "cấu hình kênh đã đổi" tới trình duyệt (/ws/web) và app (qua kết nối giám sát)
+const realtime = createRealtime({
+  verifyUserToken: async (token) => {
+    const decoded = token && verifyJWT(token);
+    if (!decoded) return null;
+    const hash = crypto.createHash("sha256").update(token).digest("hex");
+    if (await dbGet("SELECT id FROM token_blacklist WHERE token_hash = ?", [hash])) return null;
+    const u = await dbGet("SELECT id, role, status FROM users WHERE id = ?", [decoded.sub]);
+    return u && u.status === "active" ? { id: u.id, role: u.role } : null;
+  },
+  canReadAll: async (u) => { const p = await getRolePermissions(u.role); return p.includes("channels:read") || p.includes("channels:manage"); },
+  notifyMachine: (machineId) => monitor.notifyMachine(machineId),
+});
+const channels = createChannels({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, verifyAppToken: appAuth.verifyAppToken, isOnline: (id) => monitor.isOnline(id), lookupExpiry: (addr, o) => providers.findExpiry(addr, o), onChanged: (userId, ...machineIds) => realtime.changed(userId, ...machineIds), onProgress: (userId) => realtime.progress(userId) });
 const telegram = createTelegram({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, loadAlertsFor: (id) => monitor.alertsForUser(id) });
 const providers = createProviders({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission });
 providers.setOnSynced(() => channels.refreshExpiries());
@@ -1082,6 +1096,7 @@ initDb()
   .then(() => {
     const server = http.createServer(app);
     monitor.attach(server);
+    realtime.attach(server);
     providers.start();
     telegram.start().catch((e) => console.error("telegram start:", e?.message));
     setInterval(() => monitor.pruneEvents().catch((e) => console.error("prune events:", e)), 6 * 60 * 60 * 1000).unref();

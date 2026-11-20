@@ -897,8 +897,37 @@
       $id("cv-import").onclick = () => openImport();
       $id("cv-history").onclick = openHistory;
 
+      // ---- Cập nhật theo thời gian thực: server chỉ báo "có thay đổi", trang tự nạp lại qua API như bình thường.
+      // Tab đang ẩn thì chỉ đánh dấu, nạp khi quay lại (khỏi tốn tài nguyên cho tab không ai nhìn).
+      // WebSocket đứt thì tự nối lại; thêm một lượt hỏi lại chậm làm lưới an toàn phòng tín hiệu bị mất.
+      let rtStale = false, rtTimer = null, rtWs = null, rtTry = 0, rtDead = false, rtBusy = false;
+      const rtReload = () => {
+        if (document.hidden || root.offsetParent === null) { rtStale = true; return; }
+        rtStale = false; clearTimeout(rtTimer);
+        rtTimer = setTimeout(async () => { if (rtBusy) { rtStale = true; return; } rtBusy = true; try { await load(); } finally { rtBusy = false; if (rtStale && !document.hidden) rtReload(); } }, 300); // gộp tín hiệu sát nhau; đang nạp dở thì nạp lại sau
+      };
+      function rtConnect() {
+        if (rtDead || !window.WebSocket || !Auth.token()) return;
+        try { rtWs = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/web`); } catch { return; }
+        rtWs.onopen = () => rtWs.send(JSON.stringify({ type: "auth", token: Auth.token() })); // JWT đi trong tin nhắn, không nằm trên URL
+        rtWs.onmessage = (e) => {
+          let m; try { m = JSON.parse(e.data); } catch { return; }
+          if (m.type === "hello") { rtTry = 0; if (rtStale) rtReload(); }
+          else if (m.type === "channels-changed") rtReload();
+        };
+        rtWs.onclose = (e) => {
+          rtWs = null;
+          if (rtDead || e.code === 4003) return; // token không hợp lệ: không thử lại (trang sẽ tự về đăng nhập khi gọi API)
+          rtTry = Math.min(rtTry + 1, 6);
+          setTimeout(rtConnect, Math.min(60000, 1000 * 2 ** rtTry) + Math.random() * 1000);
+        };
+      }
+      document.addEventListener("visibilitychange", () => { if (!document.hidden && rtStale) rtReload(); });
+      setInterval(() => { if (!document.hidden && root.offsetParent !== null) load(); }, 120000);
+      rtConnect();
+
       load();
-      return { reload: () => load(), destroy() {} };
+      return { reload: () => load(), destroy() { rtDead = true; clearTimeout(rtTimer); try { rtWs?.close(); } catch { /* ignore */ } } };
     },
   };
 })();

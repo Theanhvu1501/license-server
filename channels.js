@@ -24,7 +24,9 @@ const toId = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ?
 const safeJson = (s) => { try { const o = JSON.parse(s); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch { return {}; } };
 const isUnique = (e) => e && (e.code === "SQLITE_CONSTRAINT" || /UNIQUE/i.test(String(e.message)));
 
-module.exports = function createChannels({ app, run, get, all, authenticate, verifyAppToken, isOnline = () => false, lookupExpiry = async () => null, fetchImpl = (...a) => fetch(...a), log = console }) {
+module.exports = function createChannels({ app, run, get, all, authenticate, verifyAppToken, isOnline = () => false, lookupExpiry = async () => null, fetchImpl = (...a) => fetch(...a), onChanged = () => {}, onProgress = () => {}, log = console }) {
+  // Báo "cấu hình kênh đã đổi" tới web và app (chỉ là tín hiệu, bên nhận tự nạp lại qua API). Lỗi ở đây không được làm hỏng việc ghi.
+  const notify = (userId, ...machineIds) => { try { onChanged(userId, ...machineIds); } catch (e) { log.error("notify cấu hình:", e?.message || e); } };
   // Các thao tác ghi chạy lần lượt: kiểm tra rồi ghi không bị xen kẽ bởi yêu cầu khác (một kết nối SQLite dùng chung).
   let chain = Promise.resolve();
   const locked = (fn) => { const p = chain.then(() => fn()); chain = p.catch(() => {}); return p; };
@@ -262,12 +264,16 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     catch (e) { if (isUnique(e)) return res.status(409).json({ message: `Tên kênh “${rec.name}” đã tồn tại` }); throw e; }
     if (rec.proxy) triggerLookup(rec.proxy);
     await audit(req, "create", owner.id, rec.name, `Tạo kênh (${rec.renderMode})`);
+    notify(owner.id, mm.value);
     res.json(await one(id));
   }, { lock: true }));
 
   // Tra hạn proxy ở nền (không chặn người dùng): lần lượt từng nhà cung cấp đến khi gặp đúng IP.
   async function storeFound(addr, hit) {
-    await run("UPDATE channel_configs SET proxy_exp_at = ?, proxy_exp_prov = ? WHERE proxy IS NOT NULL AND lower(CASE WHEN instr(proxy, '://') > 0 THEN substr(proxy, instr(proxy, '://') + 3) ELSE proxy END) = ?", [hit.expiresAt, hit.providerName || null, addr]);
+    const WHERE = "proxy IS NOT NULL AND lower(CASE WHEN instr(proxy, '://') > 0 THEN substr(proxy, instr(proxy, '://') + 3) ELSE proxy END) = ?";
+    await run(`UPDATE channel_configs SET proxy_exp_at = ?, proxy_exp_prov = ? WHERE ${WHERE}`, [hit.expiresAt, hit.providerName || null, addr]);
+    // Hạn proxy vừa tra xong: báo cho chủ các kênh dùng proxy này để web hiện hạn ngay
+    for (const r of await all(`SELECT DISTINCT user_id, machine_id FROM channel_configs WHERE ${WHERE}`, [addr])) notify(r.user_id, r.machine_id);
   }
   function triggerLookup(proxyUrl, { force = false } = {}) {
     const addr = proxyUrl ? hostPortOf(proxyUrl) : "";
@@ -337,6 +343,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (changes.length > 8) parts.push(`… +${changes.length - 8} thay đổi`);
     if (moved) parts.push(`Máy: ${row.machine_id || "(chưa gán)"} → ${machineId || "(chưa gán)"}`);
     await audit({ user: actor }, "update", row.user_id, after.name, parts.join("; "));
+    notify(row.user_id, row.machine_id, machineId); // cả máy cũ lẫn máy mới khi chuyển máy
     return { code: 200, json: await one(row.id) };
   }
 
@@ -353,6 +360,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (!row) return res.status(404).json({ message: "Không tìm thấy kênh" });
     await run("DELETE FROM channel_configs WHERE id = ?", [row.id]);
     await audit(req, "delete", row.user_id, row.name, "Xóa cấu hình kênh");
+    notify(row.user_id, row.machine_id);
     res.json({ message: "OK" });
   }, { lock: true }));
 
@@ -398,9 +406,10 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       const machineId = hasMachine ? machineByOwner.get(row.user_id) : row.machine_id;
       if (!diffRec(before, after).length && (machineId || null) === (row.machine_id || null)) continue;
       await updateRec(row.id, machineId, after);
+      notify(row.user_id, row.machine_id, machineId);
       changed++;
     }
-    const what = [...Object.keys(n.value).map(labelOf), ...(hasMachine ? ["Máy"] : [])].join(", ");
+    const what =[...Object.keys(n.value).map(labelOf), ...(hasMachine ? ["Máy"] : [])].join(", ");
     await audit(req, "bulk-update", commonOwner(rows), `${rows.length} kênh`, `Đặt hàng loạt: ${what}`);
     res.json({ changed, total: rows.length });
   }, { lock: true }));
@@ -409,6 +418,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const rows = await loadSelected(req, res); if (!rows) return;
     for (const r of rows) await run("DELETE FROM channel_configs WHERE id = ?", [r.id]);
     await audit(req, "bulk-delete", commonOwner(rows), `${rows.length} kênh`, rows.slice(0, 12).map((r) => r.name).join(", "));
+    for (const r of rows) notify(r.user_id, r.machine_id);
     res.json({ deleted: rows.length });
   }, { lock: true }));
 
@@ -446,6 +456,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       ids.push(await insertRec(src.user_id, machineId, rec));
     }
     await audit(req, "clone", src.user_id, src.name, `Nhân bản thành: ${clean.slice(0, 10).join(", ")}${clean.length > 10 ? "…" : ""}`);
+    notify(src.user_id, machineId);
     const dups = await dupSet();
     const rows = await all(`${SELECT_JOIN} WHERE c.id IN (${ids.map(() => "?").join(",")}) ORDER BY c.name COLLATE NOCASE`, ids);
     res.json({ created: rows.map((r) => present(r, dups)) });
@@ -543,6 +554,9 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       }
     }
     for (const r of plan.removals) await run("DELETE FROM channel_configs WHERE id = ?", [r.id]);
+    // Nhập file có thể đụng nhiều máy (kể cả kênh vừa bị xóa): báo cho mọi máy đang có kênh của chủ này
+    const touched = await all("SELECT DISTINCT machine_id FROM channel_configs WHERE user_id = ?", [ownerId]);
+    notify(ownerId, plan.machine, ...touched.map((t) => t.machine_id));
     const s = plan.summary;
     await audit(req, "import", ownerId, `${s.create + s.update + s.unchanged} kênh`,
       `Nhập từ file: ${s.create} tạo mới, ${s.update} cập nhật, ${s.unchanged} không đổi, ${s.skip} bỏ qua, ${s.error} lỗi, ${s.remove} xóa`);
@@ -649,6 +663,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const bad = await guardAdd(ch.id, p.items.length); if (bad) return res.status(400).json({ message: bad });
     const added = await insertVideos(ch.id, p.items);
     await audit(req, "videos-add", ch.user_id, ch.name, "Thêm " + added + " video" + (p.items.length - added ? " (" + (p.items.length - added) + " đã có)" : ""));
+    notify(ch.user_id, ch.machine_id);
     res.json({ added, existing: p.items.length - added, duplicateInList: p.dup, invalid: p.invalid });
   }, { lock: true }));
 
@@ -692,6 +707,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     else if (action === "reset") n = (await run("UPDATE channel_videos SET status_b = '', status_c = '', b_at = ?, c_at = ? WHERE " + w + " AND (status_b != '' OR status_c != '')", [t, t, ...params])).changes;
     else n = (await run("UPDATE channel_videos SET status_c = ?, c_at = ? WHERE " + w + " AND status_b = 'done' AND status_c LIKE '❌%'", [RETRY_INTENT, t, ...params])).changes;
     await audit(req, "videos-" + action, ch.user_id, ch.name, { reset: "Làm lại từ đầu", "retry-upload": "Đăng lại", delete: "Xóa" }[action] + " " + n + " video (" + label + ")");
+    notify(ch.user_id, ch.machine_id);
     res.json({ changed: n });
   }, { lock: true }));
 
@@ -745,7 +761,9 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const p = prepare((Array.isArray(req.body?.urls) ? req.body.urls : []).map((u) => ({ url: u })));
     if (!p.items.length) return res.json({ added: 0, serverTime: Date.now() });
     const bad = await guardAdd(ch.id, p.items.length); if (bad) return res.status(400).json({ message: bad });
-    res.json({ added: await insertVideos(ch.id, p.items), serverTime: Date.now() });
+    const addedN = await insertVideos(ch.id, p.items);
+    if (addedN) { try { onProgress(a.user.id); } catch (e) { log.error("notify tiến độ:", e?.message || e); } } // chỉ báo web: máy này chính là bên vừa thêm
+    res.json({ added: addedN, serverTime: Date.now() });
   }, { lock: true }));
 
   // Ghi trạng thái theo lô (gồm cả lô gửi bù sau khi mất mạng). Mỗi mục: { id, b?, c?, at }.
@@ -776,6 +794,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
         if (r.changes) applied++; else stale++;
       }
     }
+    if (applied) { try { onProgress(a.user.id); } catch (e) { log.error("notify tiến độ:", e?.message || e); } }
     res.json({ applied, stale, rejected, serverTime: now });
   }, { lock: true }));
 
