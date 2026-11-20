@@ -743,6 +743,52 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     res.json({ channels: rows.map((r) => present(r, dups, exp)), machineId: a.machine.machine_id, schema });
   }));
 
+  // Thống kê các kênh của máy này theo ngày (cho tab "Thống kê kênh" trong app). Chỉ kênh của đúng tài khoản VÀ đúng máy.
+  // tz = Date.getTimezoneOffset() của người xem (VN = -420): ngày trên biểu đồ theo giờ của người xem, không theo UTC.
+  // series[i] = số video đã đăng trong ngày days[i]. Chỉ đếm video app báo đã đăng (posted_at), không đếm video nhập từ file.
+  app.get("/api/app/channel-stats", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const daysN = Math.min(Math.max(parseInt(req.query.days, 10) || 14, 1), 90);
+    const tzRaw = parseInt(req.query.tz, 10);
+    const tz = Number.isInteger(tzRaw) && tzRaw >= -840 && tzRaw <= 840 ? tzRaw : 0;
+    const offMs = -tz * 60000;
+    const dayOf = (ms) => new Date(ms + offMs).toISOString().slice(0, 10);
+    const nowMs = Date.now();
+    const days = Array.from({ length: daysN }, (_, i) => dayOf(nowMs - (daysN - 1 - i) * 86400000));
+    const fromMs = Date.parse(days[0] + "T00:00:00Z") - offMs; // 00:00 của ngày đầu theo giờ người xem
+    const rows = await all(`${SELECT_JOIN} WHERE c.user_id = ? AND c.machine_id = ? ORDER BY c.name COLLATE NOCASE`, [a.user.id, a.machine.machine_id]);
+    const dups = await dupSet(), exp = await expiryMap();
+    const perDay = await all(
+      "SELECT v.channel_id AS cid, strftime('%Y-%m-%d', v.posted_at / 1000 + ?, 'unixepoch') AS d, COUNT(*) AS n FROM channel_videos v JOIN channel_configs c ON c.id = v.channel_id " +
+      "WHERE c.user_id = ? AND c.machine_id = ? AND v.status_c LIKE '✅%' AND v.posted_at >= ? GROUP BY v.channel_id, d",
+      [Math.round(offMs / 1000), a.user.id, a.machine.machine_id, fromMs]);
+    const byCh = new Map();
+    for (const r of perDay) { if (!byCh.has(r.cid)) byCh.set(r.cid, new Map()); byCh.get(r.cid).set(r.d, r.n); }
+    // Upload lỗi theo kênh + ngày: video đang ở trạng thái "❌…" ở cột upload, tính theo ngày ghi trạng thái lỗi (c_at).
+    // Lấy từ trạng thái video (lưu lâu dài) chứ không từ sự kiện vì sự kiện bị dọn định kỳ. Video lỗi rồi đăng lại thành công
+    // thì không còn tính là lỗi (đúng với số "Lỗi" trên bảng kênh).
+    const errRows = await all(
+      "SELECT v.channel_id AS cid, strftime('%Y-%m-%d', v.c_at / 1000 + ?, 'unixepoch') AS d, COUNT(*) AS n FROM channel_videos v JOIN channel_configs c ON c.id = v.channel_id " +
+      "WHERE c.user_id = ? AND c.machine_id = ? AND v.status_c LIKE '❌%' AND v.c_at >= ? GROUP BY v.channel_id, d",
+      [Math.round(offMs / 1000), a.user.id, a.machine.machine_id, fromMs]);
+    const errBy = new Map();
+    for (const r of errRows) { if (!errBy.has(r.cid)) errBy.set(r.cid, new Map()); errBy.get(r.cid).set(r.d, r.n); }
+    const channels = rows.map((r) => {
+      const p = present(r, dups, exp), m = byCh.get(r.id), e = errBy.get(r.id);
+      const upOk = days.map((d) => (m ? m.get(d) || 0 : 0)), upErr = days.map((d) => (e ? e.get(d) || 0 : 0));
+      return {
+        id: r.id, name: p.name, enabled: p.enabled, uploadEnabled: p.uploadEnabled, perDay: p.videosPerDay, hasProfile: !!p.gpmProfileId,
+        channelUrl: p.channelUrl || "", sourceHandle: p.sourceHandle || "",
+        // Chỉ địa chỉ ip:port, không bao giờ có user/mật khẩu
+        proxy: p.proxy || "", proxyExpiresAt: p.proxyExpiresAt || null, proxyDaysLeft: p.proxyDaysLeft, proxyProvider: p.proxyExpiryProvider || "", proxyState: p.proxyExpiryState,
+        warnings: p.warnings.length, videoStats: p.videoStats,
+        series: days.map((d) => (m ? m.get(d) || 0 : 0)),
+        uploadOk: upOk, uploadErr: upErr,
+      };
+    });
+    res.json({ days, serverTime: nowMs, machineId: a.machine.machine_id, channels });
+  }));
+
   // App sửa kênh của máy này. KHÔNG được: đổi tên (tên là tên thư mục trên máy), đổi máy, đổi chủ, tạo hoặc xóa kênh (làm ở web).
   app.put("/api/app/channel-configs/:id", guard(async (req, res) => {
     const a = await appAuth(req, res); if (!a) return;
