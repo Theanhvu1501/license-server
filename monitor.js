@@ -238,6 +238,31 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
       "INSERT INTO events (machine_id, channel, level, kind, message, created_at) VALUES (?,?,?,?,?,?)",
       [machineId, str(e.channel, 120) || null, level, str(e.kind, 40) || null, message, ok ? new Date(t).toISOString() : nowIso()]
     );
+    // Nếu event có scheduledUntil (từ Auto Lên lịch): cập nhật kênh, lấy giá trị mới nhất (so với snapshot-derived)
+    const schedIso = isoOrNull(e.scheduledUntil);
+    if (schedIso && str(e.channel, 120)) {
+      await run(
+        `UPDATE channels SET scheduled_until = CASE
+           WHEN scheduled_until IS NULL OR scheduled_until < ? THEN ? ELSE scheduled_until END
+         WHERE machine_id = ? AND name = ?`,
+        [schedIso, schedIso, machineId, str(e.channel, 120)]
+      );
+    }
+    // Kênh nằm trong một dự án theo mẻ của máy này: ghi lịch tới + tác vụ cuối. Ghép theo Profile ID GPM trước (chắc chắn),
+    // không có ID hoặc không khớp thì mới ghép theo tên. Bảng do channels.js tạo; lỗi ở đây không được làm mất sự kiện.
+    if (str(e.kind, 40) === "task" && (str(e.channel, 120) || str(e.profileId, 80))) {
+      try {
+        const label = message.split(":")[0].slice(0, 50), ts2 = nowIso(), pid = str(e.profileId, 80).trim(), nm = str(e.channel, 120);
+        const inMachine = "project_id IN (SELECT id FROM projects WHERE machine_id = ?)";
+        const set = `UPDATE project_channels SET
+             scheduled_until = CASE WHEN ? IS NOT NULL AND (scheduled_until IS NULL OR scheduled_until < ?) THEN ? ELSE scheduled_until END,
+             last_task = ?, last_task_at = ?, updated_at = ?`;
+        const vals = [schedIso, schedIso, schedIso, level === "error" ? `${label} (lỗi)` : label, ts2, ts2];
+        let r = { changes: 0 };
+        if (pid) r = await run(`${set} WHERE gpm_profile_id = ? AND ${inMachine}`, [...vals, pid, machineId]);
+        if (!r.changes && nm) r = await run(`${set} WHERE name = ? COLLATE NOCASE AND ${inMachine}`, [...vals, nm, machineId]);
+      } catch (err) { log.error("project_channels update:", err?.message || err); }
+    }
     // "Kênh xong" (tổng kết một kênh): báo thêm cho Telegram. Lỗi ở đây không được làm mất việc ghi sự kiện.
     if (onChannelDone && str(e.kind, 40) === "channel") {
       try { await onChannelDone({ machineId, channel: str(e.channel, 120) || null, level, message }); }
@@ -483,7 +508,11 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
       `SELECT c.* FROM channels c JOIN machines m ON m.machine_id = c.machine_id WHERE ${w}${mw} ORDER BY c.name COLLATE NOCASE`, [...p, ...mp]);
     const proxies = await all(
       `SELECT x.* FROM proxies x JOIN machines m ON m.machine_id = x.machine_id WHERE ${w}${mw} ORDER BY x.in_use DESC, x.host_port`, [...p, ...mp]);
-    const alerts = computeAlerts({ machines, channels, proxies });
+    // Lấy ngưỡng cảnh báo từ meta table (admin có thể đặt)
+    const warnDaysRow = await get("SELECT value FROM meta WHERE key = 'scheduleWarnDays'");
+    const scheduleWarnDays = warnDaysRow?.value ? Number(warnDaysRow.value) : undefined;
+    const alertOptions = Number.isFinite(scheduleWarnDays) && scheduleWarnDays >= 0 ? { scheduleWarnDays } : {};
+    const alerts = computeAlerts({ machines, channels, proxies, options: alertOptions });
     return { machines, channels, proxies, alerts };
   }
 
@@ -596,6 +625,23 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
   app.get("/api/monitor/alerts", authenticate, needScope, async (req, res) => {
     try { res.json((await loadData(req.scope, req.query.machineId || null)).alerts); }
     catch (e) { log.error("alerts error:", e); res.status(500).json({ message: "Failed to load alerts" }); }
+  });
+
+  // API lấy/đặt ngưỡng cảnh báo lịch đăng (scheduleWarnDays: số ngày còn lại để cảnh báo, mặc định 1)
+  app.get("/api/monitor/settings", authenticate, needScope, async (req, res) => {
+    try {
+      const warnDaysRow = await get("SELECT value FROM meta WHERE key = 'scheduleWarnDays'");
+      const scheduleWarnDays = warnDaysRow?.value ? Number(warnDaysRow.value) : 1; // mặc định 1 ngày
+      res.json({ scheduleWarnDays });
+    } catch (e) { log.error("settings error:", e); res.status(500).json({ message: "Failed to load settings" }); }
+  });
+  app.put("/api/monitor/settings", authenticate, requirePermission("monitor:read"), async (req, res) => {
+    try {
+      const val = Number(req.body?.scheduleWarnDays);
+      if (!Number.isFinite(val) || val < 0 || val > 30) return res.status(400).json({ message: "scheduleWarnDays phải từ 0 đến 30" });
+      await run("INSERT INTO meta (key, value) VALUES ('scheduleWarnDays', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [String(val)]);
+      res.json({ scheduleWarnDays: val });
+    } catch (e) { log.error("settings put error:", e); res.status(500).json({ message: "Failed to save settings" }); }
   });
 
   app.get("/api/monitor/proxies", authenticate, needScope, async (req, res) => {

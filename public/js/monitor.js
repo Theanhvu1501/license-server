@@ -24,6 +24,19 @@
   const alertName = (t) => ALERT_NAMES[t] || t;
   const LEVEL_ICON = { error: "alert", warning: "alert", success: "checkCircle", info: "activity" };
 
+  // Tính "lịch tới ngày nào" từ scheduled_until ISO
+  function schedUntil(iso) {
+    if (!iso) return { text: "—", cls: "" };
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t)) return { text: "—", cls: "" };
+    const d = new Date(t);
+    const label = `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+    const daysLeft = (t - Date.now()) / 86400000;
+    if (daysLeft <= 0) return { text: `${label} (hết)`, cls: "err" };
+    if (daysLeft <= 1) return { text: `${label} (< 1 ngày)`, cls: "warn" };
+    return { text: `${label} (còn ${Math.round(daysLeft)} ngày)`, cls: "ok" };
+  }
+
   function proxyExpiry(dateStr) {
     if (!dateStr) return { text: "Chưa có hạn", cls: "" };
     const m = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -243,14 +256,15 @@
         if (!rows.length) return empty("tv", "Chưa có dữ liệu kênh", "Dữ liệu xuất hiện sau khi app gửi snapshot đầu tiên (vài chục giây sau khi kết nối).");
         const doing = new Map();
         for (const a of st.detail.activity || []) if (a.live) doing.set(a.channel, a);
-        return `<div class="card table-wrap"><table><thead><tr><th>Kênh</th><th>Đang làm</th><th>Hôm nay</th><th>Còn video</th><th>Lịch / Lỗi</th><th class="hide-sm">Sub · View</th><th>Proxy</th><th>Cảnh báo</th></tr></thead><tbody>${rows.map((c) => {
+        return `<div class="card table-wrap"><table><thead><tr><th>Kênh</th><th>Đang làm</th><th>Hôm nay</th><th>Còn video</th><th>Lịch tới / Lỗi</th><th class="hide-sm">Sub · View</th><th>Proxy</th><th>Cảnh báo</th></tr></thead><tbody>${rows.map((c) => {
           const px = c.proxy ? proxyExpiry(c.proxy.expires_at) : null;
           const a = doing.get(c.name);
+          const su = schedUntil(c.scheduled_until);
           return `<tr><td><div style="font-weight:500">${esc(c.name)}</div><div class="muted" style="font-size:11px">${c.enabled ? "" : "Đang tắt · "}${esc(c.render_mode || "")}${c.post_times ? ` · ${esc(c.post_times)}` : ""}</div></td>
             <td>${a ? `<span class="chip" style="color:var(--accent-primary);border-color:rgba(var(--accent-rgb),.4)">${esc(describe(a))}</span>` : (c.last_status ? `<span class="muted" style="font-size:12px">${esc(c.last_status)}</span>` : '<span class="muted">—</span>')}</td>
             <td class="num">${n(c.today_done)} / ${n(c.videos_per_day)}</td>
             <td><span class="chip ${daysCls(c)}">${esc(daysLabel(c))}</span><div class="stat-sub num">${n(c.available)} / ${n(c.urls_total)} video</div></td>
-            <td class="num"><div>✅ ${n(c.scheduled)} đã lên lịch</div>${c.upload_error ? `<div style="color:var(--accent-danger)">❌ ${n(c.upload_error)} lỗi upload</div>` : ""}${c.upload_waiting ? `<div style="color:var(--accent-warning)">⏸ ${n(c.upload_waiting)} chờ</div>` : ""}${c.failed ? `<div class="muted">${n(c.failed)} lỗi tải/render</div>` : ""}</td>
+            <td class="num"><div><span class="chip ${su.cls}">📅 ${esc(su.text)}</span></div><div class="stat-sub">✅ ${n(c.scheduled)} đã lên lịch</div>${c.upload_error ? `<div style="color:var(--accent-danger)">❌ ${n(c.upload_error)} lỗi upload</div>` : ""}${c.upload_waiting ? `<div style="color:var(--accent-warning)">⏸ ${n(c.upload_waiting)} chờ</div>` : ""}${c.failed ? `<div class="muted">${n(c.failed)} lỗi tải/render</div>` : ""}</td>
             <td class="hide-sm num">${n(c.subscribers)} sub<div class="stat-sub">${n(c.total_views)} view</div></td>
             <td>${c.proxy ? `<div class="mono" style="font-size:11px">${esc(c.proxy.host_port)}</div><span class="chip ${px.cls}">${esc(px.text)}</span>${c.proxy.alive === 0 ? ' <span class="chip err">chết</span>' : ""}` : '<span class="muted">—</span>'}</td>
             <td>${c.alerts.length ? c.alerts.map((x) => `<span class="chip ${x.severity === "error" ? "err" : "warn"}">${esc(alertName(x.type))}</span>`).join(" ") : '<span class="muted">—</span>'}</td></tr>`;

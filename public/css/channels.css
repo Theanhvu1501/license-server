@@ -237,3 +237,48 @@ input[type="date"] { color-scheme: dark; }
   .cv-layout.has-side .cv-side { position: static; max-height: none; }
   .cv-layout.has-side .cv-pbody { overflow: visible; }
 }
+
+/* ========== Dự án (bán thủ công) ========== */
+.proj-list { display: flex; flex-direction: column; gap: var(--space-md); }
+.proj-card { padding: 0; overflow: hidden; }
+.proj-header {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-md);
+  padding: 12px var(--space-md); background: var(--bg-primary); cursor: pointer;
+  border-bottom: 1px solid transparent; transition: background .15s;
+}
+.proj-card:has(.proj-body) .proj-header { border-bottom-color: var(--border-default); }
+.proj-header:hover { background: var(--bg-hover); }
+.proj-title { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; }
+.proj-expand { width: 16px; color: var(--text-muted); font-size: 12px; }
+.proj-actions { display: flex; align-items: center; gap: var(--space-sm); }
+.proj-body { padding: var(--space-md); }
+.proj-body .table { margin: 0; }
+.proj-body .table th, .proj-body .table td { padding: 8px 10px; }
+.proj-body .actions { display: flex; gap: 4px; justify-content: flex-end; }
+.badge-err, .badge-danger { background: rgba(255, 107, 107, .15); color: var(--accent-danger); }
+.badge-warn, .badge-warning { background: rgba(252, 196, 25, .15); color: var(--accent-warning); }
+.badge-ok, .badge-success { background: rgba(81, 207, 102, .15); color: var(--accent-success); }
+.badge-muted, .badge-secondary { background: var(--bg-tertiary); color: var(--text-muted); }
+.proj-round { padding: var(--space-lg); border-top: 1px solid var(--border-default); }
+.proj-round:first-child { border-top: 0; }
+.proj-rhead { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-md); flex-wrap: wrap; margin-bottom: var(--space-md); }
+.proj-rinfo { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 8px; }
+.proj-rtitle { display: flex; align-items: center; gap: 9px; font-size: 15px; }
+.proj-rtitle .ico { width: 17px; height: 17px; color: var(--accent-primary); flex: none; }
+.proj-count { font-size: 12px; color: var(--text-muted); background: var(--bg-tertiary); border-radius: 10px; padding: 1px 9px; }
+.proj-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.proj-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-secondary); background: var(--bg-tertiary); border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: 3px 9px; }
+.proj-chip .ico { width: 12px; height: 12px; color: var(--text-muted); }
+.proj-desc { font-size: 12px; color: var(--text-muted); }
+.proj-actions { display: flex; align-items: center; gap: var(--space-sm); }
+.proj-tbl { border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; }
+.proj-tbl .cv-table th, .proj-tbl .cv-table td { padding: 10px var(--space-md); }
+.proj-empty { display: flex; align-items: center; gap: 10px; padding: 18px var(--space-md); color: var(--text-muted); font-size: 13px; border: 1px dashed var(--border-default); border-radius: var(--radius-md); }
+.proj-empty .ico { width: 20px; height: 20px; opacity: .6; flex: none; }
+.badge-err, .badge-danger { background: rgba(255, 107, 107, .15); color: var(--accent-danger); }
+.badge-warn, .badge-warning { background: rgba(252, 196, 25, .15); color: var(--accent-warning); }
+.badge-ok, .badge-success { background: rgba(81, 207, 102, .15); color: var(--accent-success); }
+.badge-muted, .badge-secondary { background: var(--bg-tertiary); color: var(--text-muted); }
+.modal textarea { width: 100%; padding: 10px var(--space-md); background: var(--bg-tertiary); border: 1px solid var(--border-default); border-radius: var(--radius-md); color: var(--text-primary); font: inherit; font-size: 13px; resize: vertical; min-height: 64px; }
+.modal textarea:hover { border-color: var(--text-muted); }
+.modal textarea:focus { outline: none; border-color: var(--accent-primary); box-shadow: 0 0 0 3px var(--border-focus); }

@@ -7,7 +7,7 @@ const DEFAULTS = {
   offlineMin: 5,          // máy không gửi tín hiệu quá số phút này -> cảnh báo offline
   proxyWarnDays: 3,       // proxy còn <= số ngày này -> cảnh báo sắp hết hạn
   lowVideoDays: 3,        // kênh còn video cho < số ngày này -> cảnh báo
-  scheduleWarnHours: 12,  // lịch đăng đã đặt chỉ còn kéo dài < số giờ này -> cảnh báo
+  scheduleWarnDays: 1,    // lịch đăng đã đặt chỉ còn kéo dài <= số ngày này -> cảnh báo (mặc định 1 ngày)
   snapshotStaleMin: 30,   // snapshot cũ hơn mức này thì không tin số liệu kênh để cảnh báo
 };
 
@@ -98,15 +98,17 @@ function computeAlerts({ machines, channels, proxies, now = new Date(), options 
       }
     }
 
-    // Lịch đăng: chỉ xét kênh thực sự có upload tự động và đã từng được lên lịch.
-    if (c.upload_enabled && c.has_gpm && String(c.post_times || "").trim() && c.scheduled_until) {
+    // Lịch đăng: cảnh báo khi kênh ĐÃ có scheduled_until (từ Auto Lên lịch hoặc snapshot) và sắp/đã hết.
+    // Không cần upload_enabled/has_gpm/post_times vì kênh upload tay vẫn cần theo dõi lịch.
+    if (c.scheduled_until) {
       const t = Date.parse(c.scheduled_until);
       if (Number.isFinite(t)) {
-        const hrs = (t - now.getTime()) / 3600000;
-        if (hrs <= 0) {
+        const daysLeft = (t - now.getTime()) / DAY_MS;
+        if (daysLeft <= 0) {
           out.push({ ...base, id: `schedule_low:${c.machine_id}:${c.name}`, type: "schedule_low", severity: "error", title: "Kênh hết lịch đăng", detail: "Video đã lên lịch cuối cùng đã qua, chưa có lịch mới." });
-        } else if (hrs < o.scheduleWarnHours) {
-          out.push({ ...base, id: `schedule_low:${c.machine_id}:${c.name}`, type: "schedule_low", severity: "warning", title: "Kênh sắp hết lịch đăng", detail: `Lịch đã đặt chỉ còn kéo dài khoảng ${Math.max(1, Math.round(hrs))} giờ nữa.` });
+        } else if (daysLeft <= o.scheduleWarnDays) {
+          const hrLeft = Math.max(1, Math.round(daysLeft * 24));
+          out.push({ ...base, id: `schedule_low:${c.machine_id}:${c.name}`, type: "schedule_low", severity: "warning", title: "Kênh sắp hết lịch đăng", detail: `Lịch đã đặt chỉ còn kéo dài khoảng ${hrLeft < 24 ? hrLeft + " giờ" : Math.round(daysLeft) + " ngày"} nữa.` });
         }
       }
     }

@@ -81,6 +81,47 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id INTEGER, actor_name TEXT,
       owner_id INTEGER, action TEXT NOT NULL, channel_name TEXT, detail TEXT)`);
     await run("CREATE INDEX IF NOT EXISTS idx_chaudit_owner ON channel_audit(owner_id, id DESC)");
+
+    // ==================== VÒNG RENDER (chế độ bán thủ công) ====================
+    // Dự án chứa các kênh upload tay (render riêng, không qua Sheet). Theo dõi: thay thumb, lên lịch, lịch tới ngày nào.
+    await run(`CREATE TABLE IF NOT EXISTS projects (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      machine_id TEXT,
+      name TEXT NOT NULL,
+      description TEXT,
+      total_days INTEGER NOT NULL DEFAULT 19,
+      videos_per_day INTEGER NOT NULL DEFAULT 3,
+      warn_days INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (machine_id) REFERENCES machines(machine_id) ON DELETE SET NULL)`);
+    await run("CREATE UNIQUE INDEX IF NOT EXISTS uq_project_name ON projects(user_id, name COLLATE NOCASE)");
+    // Thêm cột mới nếu chưa có
+    for (const [col, type, def] of [["total_days", "INTEGER", "19"], ["videos_per_day", "INTEGER", "3"], ["cycle_days", "INTEGER", "19"]]) {
+      const have = (await all("SELECT name FROM pragma_table_info('projects')")).map((r) => r.name);
+      if (!have.includes(col)) await run(`ALTER TABLE projects ADD COLUMN ${col} ${type} NOT NULL DEFAULT ${def}`);
+    }
+    if (!(await all("SELECT name FROM pragma_table_info('projects')")).some((r) => r.name === "last_render_at")) await run("ALTER TABLE projects ADD COLUMN last_render_at TEXT");
+
+    // Kênh trong dự án (bán thủ công): chỉ cần tên + GPM profile, không cần config render/URLs
+    await run(`CREATE TABLE IF NOT EXISTS project_channels (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      gpm_profile_id TEXT,
+      proxy TEXT,
+      scheduled_until TEXT,
+      current_day INTEGER,
+      last_task TEXT,
+      last_task_at TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE)`);
+    await run("CREATE UNIQUE INDEX IF NOT EXISTS uq_projch_name ON project_channels(project_id, name COLLATE NOCASE)");
+    // Thêm cột current_day nếu chưa có
+    const projChCols = (await all("SELECT name FROM pragma_table_info('project_channels')")).map((r) => r.name);
+    if (!projChCols.includes("current_day")) await run("ALTER TABLE project_channels ADD COLUMN current_day INTEGER");
+
     await prune();
   }
   async function prune() {
@@ -136,9 +177,11 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (!a.readAll && !a.readOwn) return res.status(403).json({ message: "Bạn chưa được cấp quyền xem cấu hình kênh" });
     req.ch = { all: a.readAll, userId: req.user.id }; next();
   };
+  const WEB_EDIT = process.env.WEB_EDIT === "1";
   const needWrite = (req, res, next) => {
     const a = access(req);
     if (!a.manageAll && !a.manageOwn) return res.status(403).json({ message: "Bạn chưa được cấp quyền sửa cấu hình kênh" });
+    if (!WEB_EDIT) return res.status(403).json({ message: "Cấu hình kênh và mẻ được sửa trong app trên máy. Web chỉ để theo dõi.", code: "web-readonly" });
     req.ch = { all: a.manageAll, userId: req.user.id }; next();
   };
   const visible = (scope, row) => scope.all || row.user_id === scope.userId;
@@ -774,6 +817,9 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       [Math.round(offMs / 1000), a.user.id, a.machine.machine_id, fromMs]);
     const errBy = new Map();
     for (const r of errRows) { if (!errBy.has(r.cid)) errBy.set(r.cid, new Map()); errBy.get(r.cid).set(r.d, r.n); }
+    // Lấy scheduled_until từ bảng monitor.channels (snapshot của app) theo machineId + name
+    const schedRows = await all("SELECT name, scheduled_until FROM channels WHERE machine_id = ?", [a.machine.machine_id]);
+    const schedMap = new Map(schedRows.map((r) => [r.name, r.scheduled_until]));
     const channels = rows.map((r) => {
       const p = present(r, dups, exp), m = byCh.get(r.id), e = errBy.get(r.id);
       const upOk = days.map((d) => (m ? m.get(d) || 0 : 0)), upErr = days.map((d) => (e ? e.get(d) || 0 : 0));
@@ -785,6 +831,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
         warnings: p.warnings.length, videoStats: p.videoStats,
         series: days.map((d) => (m ? m.get(d) || 0 : 0)),
         uploadOk: upOk, uploadErr: upErr,
+        scheduledUntil: schedMap.get(p.name) || null, // ngày kết thúc lịch đăng từ Auto Lên lịch hoặc snapshot
       };
     });
     res.json({ days, serverTime: nowMs, machineId: a.machine.machine_id, channels });
@@ -970,6 +1017,382 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     await audit({ user: { id: a.user.id, username: `${a.user.username} (app)` } }, "videos-source", ch.user_id, ch.name, "Lấy URL từ " + ch.source_handle + ": thêm " + fresh.length + ", đã có " + (videos.length - fresh.length));
     notify(ch.user_id, ch.machine_id);
     res.json({ added: fresh.length, skipped: videos.length - fresh.length, total: videos.length });
+  }, { lock: true }));
+
+  // ==================== API VÒNG RENDER (chế độ bán thủ công) ====================
+  // Quyền: dùng lại channels:read / channels:write (không tạo quyền riêng)
+
+  const projectToRec = (r) => ({
+    id: r.id, userId: r.user_id, machineId: r.machine_id || null,
+    name: r.name, description: r.description || "",
+    totalDays: r.total_days ?? 19, videosPerDay: r.videos_per_day ?? 3, cycleDays: r.cycle_days ?? r.total_days ?? 19, warnDays: r.warn_days ?? 1, lastRenderAt: r.last_render_at || null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  });
+  const projChToRec = (r) => ({
+    id: r.id, projectId: r.project_id, name: r.name,
+    gpmProfileId: r.gpm_profile_id || "", proxy: r.proxy || "",
+    scheduledUntil: r.scheduled_until || null, currentDay: r.current_day || null,
+    lastTask: r.last_task || null, lastTaskAt: r.last_task_at || null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  });
+
+  // --- Máy mà người dùng được chọn khi tạo dự án (đăng ký TRƯỚC /api/projects/:id) ---
+  app.get("/api/project-machines", authenticate, needRead, guard(async (req, res) => {
+    const rows = await all(req.ch.all
+      ? "SELECT machine_id, user_id, note, hostname, status FROM machines ORDER BY created_at"
+      : "SELECT machine_id, user_id, note, hostname, status FROM machines WHERE user_id = ? ORDER BY created_at", req.ch.all ? [] : [req.ch.userId]);
+    res.json(rows.map((m) => ({ ...m, online: !!isOnline(m.machine_id) })));
+  }));
+
+  // --- Danh sách dự án (kèm kênh, để web nhóm theo máy) ---
+  app.get("/api/projects", authenticate, needRead, guard(async (req, res) => {
+    const where = [], params = [];
+    if (!req.ch.all) { where.push("p.user_id = ?"); params.push(req.ch.userId); }
+    if (req.query.machineId) { where.push("p.machine_id = ?"); params.push(String(req.query.machineId).slice(0, 200)); }
+    const rows = await all(`SELECT p.*, m.note AS machine_note,
+        (SELECT COUNT(*) FROM project_channels c WHERE c.project_id = p.id) AS channel_count
+      FROM projects p LEFT JOIN machines m ON m.machine_id = p.machine_id
+      ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY p.name COLLATE NOCASE`, params);
+    const chans = rows.length ? await all(`SELECT * FROM project_channels WHERE project_id IN (${rows.map(() => "?").join(",")}) ORDER BY name COLLATE NOCASE`, rows.map((r) => r.id)) : [];
+    const by = new Map();
+    for (const c of chans) { if (!by.has(c.project_id)) by.set(c.project_id, []); by.get(c.project_id).push(projChToRec(c)); }
+    res.json(rows.map((r) => ({ ...projectToRec(r), machineNote: r.machine_note || "", channelCount: r.channel_count, channels: by.get(r.id) || [] })));
+  }));
+
+  // --- Chi tiết một dự án + danh sách kênh ---
+  app.get("/api/projects/:id", authenticate, needRead, guard(async (req, res) => {
+    const id = toId(req.params.id);
+    const where = req.ch.all ? "p.id = ?" : "p.id = ? AND p.user_id = ?";
+    const params = req.ch.all ? [id] : [id, req.ch.userId];
+    const row = await get(`SELECT p.*, m.note AS machine_note FROM projects p LEFT JOIN machines m ON m.machine_id = p.machine_id WHERE ${where}`, params);
+    if (!row) return res.status(404).json({ message: "Không tìm thấy dự án" });
+    const channels = await all("SELECT * FROM project_channels WHERE project_id = ? ORDER BY name COLLATE NOCASE", [id]);
+    res.json({ ...projectToRec(row), machineNote: row.machine_note || "", channels: channels.map(projChToRec) });
+  }));
+
+  // --- Tạo dự án ---
+  app.post("/api/projects", authenticate, needWrite, guard(async (req, res) => {
+    const name = String(req.body?.name || "").trim().slice(0, 100);
+    if (!name) return res.status(400).json({ message: "Tên dự án không được để trống" });
+    const machineId = req.body?.machineId ? String(req.body.machineId).slice(0, 200) : null;
+    if (!machineId) return res.status(400).json({ message: "Cần chọn máy chạy cho dự án này" });
+    // Chủ dự án = chủ của máy (admin tạo dự án cho máy của người khác vẫn đúng chủ); người thường chỉ tạo trên máy của mình
+    const mach = await get("SELECT machine_id, user_id FROM machines WHERE machine_id = ?", [machineId]);
+    if (!mach || (!req.ch.all && mach.user_id !== req.ch.userId)) return res.status(404).json({ message: "Không tìm thấy máy" });
+    if (!mach.user_id) return res.status(400).json({ message: "Máy này chưa gán cho người dùng nào" });
+    const userId = mach.user_id;
+    const desc = String(req.body?.description || "").slice(0, 500);
+    const warnDays = Math.max(0, Math.min(30, parseInt(req.body?.warnDays, 10) || 1));
+    const totalDays = Math.max(1, Math.min(365, parseInt(req.body?.totalDays, 10) || 19));
+    const perDay = Math.max(1, Math.min(100, parseInt(req.body?.videosPerDay, 10) || 3));
+    const ts = nowIso();
+    try {
+      const r = await run("INSERT INTO projects (user_id, machine_id, name, description, total_days, videos_per_day, warn_days, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        [userId, machineId, name, desc, totalDays, perDay, warnDays, ts, ts]);
+      const row = await get("SELECT * FROM projects WHERE id = ?", [r.lastID]);
+      res.status(201).json(projectToRec(row));
+    } catch (e) {
+      if (isUnique(e)) return res.status(409).json({ message: "Đã có dự án cùng tên" });
+      throw e;
+    }
+  }, { lock: true }));
+
+  // --- Sửa dự án ---
+  app.put("/api/projects/:id", authenticate, needWrite, guard(async (req, res) => {
+    const id = toId(req.params.id);
+    const where = req.ch.all ? "id = ?" : "id = ? AND user_id = ?";
+    const params = req.ch.all ? [id] : [id, req.ch.userId];
+    const row = await get(`SELECT * FROM projects WHERE ${where}`, params);
+    if (!row) return res.status(404).json({ message: "Không tìm thấy dự án" });
+    const name = req.body?.name !== undefined ? String(req.body.name).trim().slice(0, 100) : row.name;
+    if (!name) return res.status(400).json({ message: "Tên dự án không được để trống" });
+    const machineId = req.body?.machineId !== undefined ? (req.body.machineId ? String(req.body.machineId).slice(0, 200) : null) : row.machine_id;
+    const desc = req.body?.description !== undefined ? String(req.body.description).slice(0, 500) : row.description;
+    if (!machineId) return res.status(400).json({ message: "Cần chọn máy chạy cho dự án này" });
+    const warnDays = req.body?.warnDays !== undefined ? Math.max(0, Math.min(30, parseInt(req.body.warnDays, 10) || 1)) : row.warn_days;
+    const totalDays = req.body?.totalDays !== undefined ? Math.max(1, Math.min(365, parseInt(req.body.totalDays, 10) || 19)) : row.total_days;
+    const perDay = req.body?.videosPerDay !== undefined ? Math.max(1, Math.min(100, parseInt(req.body.videosPerDay, 10) || 3)) : row.videos_per_day;
+    try {
+      await run("UPDATE projects SET name = ?, machine_id = ?, description = ?, total_days = ?, videos_per_day = ?, warn_days = ?, updated_at = ? WHERE id = ?",
+        [name, machineId, desc, totalDays, perDay, warnDays, nowIso(), id]);
+      const updated = await get("SELECT * FROM projects WHERE id = ?", [id]);
+      res.json(projectToRec(updated));
+    } catch (e) {
+      if (isUnique(e)) return res.status(409).json({ message: "Đã có dự án cùng tên" });
+      throw e;
+    }
+  }, { lock: true }));
+
+  // --- Xóa dự án ---
+  app.delete("/api/projects/:id", authenticate, needWrite, guard(async (req, res) => {
+    const id = toId(req.params.id);
+    const where = req.ch.all ? "id = ?" : "id = ? AND user_id = ?";
+    const params = req.ch.all ? [id] : [id, req.ch.userId];
+    const r = await run(`DELETE FROM projects WHERE ${where}`, params);
+    if (r.changes === 0) return res.status(404).json({ message: "Không tìm thấy dự án" });
+    res.json({ message: "Đã xóa dự án" });
+  }, { lock: true }));
+
+  // --- Thêm kênh vào dự án ---
+  app.post("/api/projects/:id/channels", authenticate, needWrite, guard(async (req, res) => {
+    const projectId = toId(req.params.id);
+    const where = req.ch.all ? "id = ?" : "id = ? AND user_id = ?";
+    const params = req.ch.all ? [projectId] : [projectId, req.ch.userId];
+    const proj = await get(`SELECT * FROM projects WHERE ${where}`, params);
+    if (!proj) return res.status(404).json({ message: "Không tìm thấy dự án" });
+    const name = String(req.body?.name || "").trim().slice(0, 100);
+    if (!name) return res.status(400).json({ message: "Tên kênh không được để trống" });
+    const gpmProfileId = String(req.body?.gpmProfileId || "").slice(0, 100);
+    const proxy = String(req.body?.proxy || "").slice(0, 200);
+    const ts = nowIso();
+    try {
+      const r = await run("INSERT INTO project_channels (project_id, name, gpm_profile_id, proxy, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+        [projectId, name, gpmProfileId || null, proxy || null, ts, ts]);
+      const row = await get("SELECT * FROM project_channels WHERE id = ?", [r.lastID]);
+      res.status(201).json(projChToRec(row));
+    } catch (e) {
+      if (isUnique(e)) return res.status(409).json({ message: "Đã có kênh cùng tên trong dự án này" });
+      throw e;
+    }
+  }, { lock: true }));
+
+  // --- Sửa kênh trong dự án ---
+  app.put("/api/projects/:projId/channels/:chId", authenticate, needWrite, guard(async (req, res) => {
+    const projectId = toId(req.params.projId), chId = toId(req.params.chId);
+    const pwhere = req.ch.all ? "id = ?" : "id = ? AND user_id = ?";
+    const pparams = req.ch.all ? [projectId] : [projectId, req.ch.userId];
+    const proj = await get(`SELECT * FROM projects WHERE ${pwhere}`, pparams);
+    if (!proj) return res.status(404).json({ message: "Không tìm thấy dự án" });
+    const row = await get("SELECT * FROM project_channels WHERE id = ? AND project_id = ?", [chId, projectId]);
+    if (!row) return res.status(404).json({ message: "Không tìm thấy kênh" });
+    const name = req.body?.name !== undefined ? String(req.body.name).trim().slice(0, 100) : row.name;
+    if (!name) return res.status(400).json({ message: "Tên kênh không được để trống" });
+    const gpmProfileId = req.body?.gpmProfileId !== undefined ? String(req.body.gpmProfileId).slice(0, 100) : row.gpm_profile_id;
+    const proxy = req.body?.proxy !== undefined ? String(req.body.proxy).slice(0, 200) : row.proxy;
+    try {
+      await run("UPDATE project_channels SET name = ?, gpm_profile_id = ?, proxy = ?, updated_at = ? WHERE id = ?",
+        [name, gpmProfileId || null, proxy || null, nowIso(), chId]);
+      const updated = await get("SELECT * FROM project_channels WHERE id = ?", [chId]);
+      res.json(projChToRec(updated));
+    } catch (e) {
+      if (isUnique(e)) return res.status(409).json({ message: "Đã có kênh cùng tên trong dự án này" });
+      throw e;
+    }
+  }, { lock: true }));
+
+  // --- Xóa kênh khỏi dự án ---
+  app.delete("/api/projects/:projId/channels/:chId", authenticate, needWrite, guard(async (req, res) => {
+    const projectId = toId(req.params.projId), chId = toId(req.params.chId);
+    const pwhere = req.ch.all ? "id = ?" : "id = ? AND user_id = ?";
+    const pparams = req.ch.all ? [projectId] : [projectId, req.ch.userId];
+    const proj = await get(`SELECT * FROM projects WHERE ${pwhere}`, pparams);
+    if (!proj) return res.status(404).json({ message: "Không tìm thấy dự án" });
+    const r = await run("DELETE FROM project_channels WHERE id = ? AND project_id = ?", [chId, projectId]);
+    if (r.changes === 0) return res.status(404).json({ message: "Không tìm thấy kênh" });
+    res.json({ message: "Đã xóa kênh" });
+  }, { lock: true }));
+
+  // --- App: cập nhật scheduledUntil và lastTask cho kênh dự án (khi chạy Auto lên lịch / thay thumb) ---
+  app.post("/api/app/project-channels/update-task", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const channelName = String(req.body?.channelName || "").trim();
+    const projectName = String(req.body?.projectName || "").trim();
+    if (!channelName) return res.status(400).json({ message: "Thiếu tên kênh" });
+    // Tìm kênh trong dự án thuộc user và máy này
+    const row = await get(`SELECT c.* FROM project_channels c
+      JOIN projects p ON p.id = c.project_id
+      WHERE p.user_id = ? AND p.machine_id = ? AND c.name = ? COLLATE NOCASE
+      ${projectName ? "AND p.name = ? COLLATE NOCASE" : ""}`,
+      projectName ? [a.user.id, a.machine.machine_id, channelName, projectName] : [a.user.id, a.machine.machine_id, channelName]);
+    if (!row) return res.json({ found: false }); // Kênh không thuộc dự án nào → bỏ qua (có thể là kênh Sheet)
+    const ts = nowIso();
+    const scheduledUntil = req.body?.scheduledUntil ? String(req.body.scheduledUntil).slice(0, 30) : null;
+    const lastTask = req.body?.lastTask ? String(req.body.lastTask).slice(0, 50) : null;
+    // Chỉ cập nhật scheduledUntil nếu mới hơn hiện tại
+    if (scheduledUntil) {
+      await run(`UPDATE project_channels SET
+        scheduled_until = CASE WHEN scheduled_until IS NULL OR scheduled_until < ? THEN ? ELSE scheduled_until END,
+        last_task = ?, last_task_at = ?, updated_at = ? WHERE id = ?`,
+        [scheduledUntil, scheduledUntil, lastTask, ts, ts, row.id]);
+    } else if (lastTask) {
+      await run("UPDATE project_channels SET last_task = ?, last_task_at = ?, updated_at = ? WHERE id = ?",
+        [lastTask, ts, ts, row.id]);
+    }
+    res.json({ found: true, updated: true });
+  }, { lock: true }));
+
+  // --- App: lấy danh sách dự án + kênh của máy này ---
+  app.get("/api/app/projects", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const projects = await all("SELECT * FROM projects WHERE user_id = ? AND machine_id = ? ORDER BY name COLLATE NOCASE", [a.user.id, a.machine.machine_id]);
+    const channels = await all(`SELECT c.* FROM project_channels c
+      JOIN projects p ON p.id = c.project_id
+      WHERE p.user_id = ? AND p.machine_id = ? ORDER BY c.name COLLATE NOCASE`, [a.user.id, a.machine.machine_id]);
+    const byProj = new Map();
+    for (const c of channels) {
+      if (!byProj.has(c.project_id)) byProj.set(c.project_id, []);
+      byProj.get(c.project_id).push(projChToRec(c));
+    }
+    res.json(projects.map((p) => ({ ...projectToRec(p), channels: byProj.get(p.id) || [] })));
+  }));
+
+  // ==================== APP LÀ NƠI SỬA CẤU HÌNH ====================
+  // App tạo/sửa/xóa kênh Auto và quản lý mẻ qua các API dưới đây (xác thực bằng token của app, chỉ đụng dữ liệu của đúng tài khoản + máy).
+  // Web chỉ xem (các API sửa của web đã khóa ở trên).
+  const myCount = async (uid) => (await get("SELECT COUNT(*) AS c FROM channel_configs WHERE user_id = ?", [uid])).c;
+  const appActor = (a) => ({ id: a.user.id, username: a.user.username + " (app)" });
+  const mineCh = (a, id) => get("SELECT * FROM channel_configs WHERE id = ? AND user_id = ? AND machine_id = ?", [toId(id), a.user.id, a.machine.machine_id]);
+  const gpmOwner = async (uid, gpm, exceptId = 0) => {
+    if (!gpm) return null;
+    const ch = await get("SELECT name FROM channel_configs WHERE user_id = ? AND gpm_profile_id = ? AND id <> ?", [uid, gpm, exceptId]);
+    if (ch) return { kind: "auto", name: ch.name };
+    const bc = await get("SELECT c.name AS cname, p.name AS pname FROM project_channels c JOIN projects p ON p.id = c.project_id WHERE p.user_id = ? AND c.gpm_profile_id = ?", [uid, gpm]);
+    return bc ? { kind: "batch", name: bc.pname } : null;
+  };
+
+  // Tạo kênh Auto. Một GPM profile chỉ thuộc MỘT nơi (Auto hoặc một mẻ).
+  app.post("/api/app/channel-configs", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const n = S.normalizeInput(body, { requireName: true });
+    if (n.errors.length) return res.status(400).json({ message: n.errors[0].message, errors: n.errors });
+    if ((await myCount(a.user.id)) >= MAX_PER_USER) return res.status(400).json({ message: "Mỗi tài khoản tối đa " + MAX_PER_USER + " kênh" });
+    const rec = S.buildRecord(null, n.value);
+    const taken = await gpmOwner(a.user.id, rec.gpmProfileId);
+    if (taken) return res.status(409).json({ message: taken.kind === "batch" ? "GPM profile này đang ở mẻ “" + taken.name + "”. Một kênh chỉ ở một nơi." : "GPM profile này đang dùng cho kênh “" + taken.name + "”.", code: "gpm-taken" });
+    let id;
+    try { id = await insertRec(a.user.id, a.machine.machine_id, rec); }
+    catch (e) { if (isUnique(e)) return res.status(409).json({ message: "Tên kênh “" + rec.name + "” đã tồn tại" }); throw e; }
+    if (rec.proxy) triggerLookup(rec.proxy);
+    await audit({ user: appActor(a) }, "create", a.user.id, rec.name, "Tạo kênh trong app (" + rec.renderMode + ")");
+    notify(a.user.id, a.machine.machine_id);
+    res.status(201).json(await one(id));
+  }, { lock: true }));
+
+  // Xóa kênh Auto khỏi máy này (kèm danh sách video của nó)
+  app.delete("/api/app/channel-configs/:id", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const row = await mineCh(a, req.params.id);
+    if (!row) return res.status(404).json({ message: "Kênh không thuộc máy này" });
+    await run("DELETE FROM channel_configs WHERE id = ?", [row.id]);
+    await audit({ user: appActor(a) }, "delete", a.user.id, row.name, "Xóa kênh trong app");
+    notify(a.user.id, a.machine.machine_id);
+    res.json({ message: "OK" });
+  }, { lock: true }));
+
+  // Nhập Excel: xem trước (dryRun mặc định) rồi áp dụng. Chỉ vào máy NÀY. Dùng lại đúng bộ kiểm tra và cắt bí mật của bản web.
+  app.post("/api/app/channel-configs/import", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const fake = { user: { id: a.user.id, username: a.user.username + " (app)", permissions: [] }, ch: { all: false, userId: a.user.id }, body: { ...(req.body && typeof req.body === "object" ? req.body : {}), userId: a.user.id, machineId: a.machine.machine_id } };
+    const dryRun = fake.body.dryRun !== false;
+    const plan = await planImport(fake, res);
+    if (!plan) return;
+    // Không để file Excel cướp GPM profile đang ở mẻ khác
+    for (const it of plan.items) {
+      if (it.action !== "create" && it.action !== "update") continue;
+      const taken = await gpmOwner(a.user.id, it._rec.gpmProfileId, it.id || 0);
+      if (taken && taken.kind === "batch") { it.action = "error"; it.errors = ["GPM profile này đang ở mẻ “" + taken.name + "”"]; if (plan.summary.create && !it.id) plan.summary.create--; plan.summary.error++; }
+    }
+    if (dryRun) return res.json(publicPlan(plan, true));
+    for (const it of plan.items) {
+      if (it.action === "create") {
+        try { it.id = await insertRec(a.user.id, a.machine.machine_id, it._rec); if (it._rec.proxy) triggerLookup(it._rec.proxy); }
+        catch (e) { if (isUnique(e)) { it.action = "error"; it.errors = ["Tên kênh đã tồn tại"]; plan.summary.create--; plan.summary.error++; } else throw e; }
+      } else if (it.action === "update") await updateRec(it.id, a.machine.machine_id, it._rec);
+    }
+    for (const r of plan.removals) await run("DELETE FROM channel_configs WHERE id = ? AND machine_id = ?", [r.id, a.machine.machine_id]);
+    const sm = plan.summary;
+    await audit({ user: appActor(a) }, "import", a.user.id, (sm.create + sm.update + sm.unchanged) + " kênh", "Nhập Excel trong app: " + sm.create + " tạo, " + sm.update + " cập nhật, " + sm.unchanged + " không đổi, " + sm.error + " lỗi, " + sm.remove + " xóa");
+    notify(a.user.id, a.machine.machine_id);
+    res.json(publicPlan(plan, false));
+  }, { lock: true }));
+
+  // ---- Mẻ ----
+  const myBatch = (a, id) => get("SELECT * FROM projects WHERE id = ? AND user_id = ? AND machine_id = ?", [toId(id), a.user.id, a.machine.machine_id]);
+  const clampN = (v, lo, hi, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  const batchOut = async (row) => ({ ...projectToRec(row), channels: (await all("SELECT * FROM project_channels WHERE project_id = ? ORDER BY name COLLATE NOCASE", [row.id])).map(projChToRec) });
+
+  app.get("/api/app/batches", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const rows = await all("SELECT * FROM projects WHERE user_id = ? AND machine_id = ? ORDER BY name COLLATE NOCASE", [a.user.id, a.machine.machine_id]);
+    res.json({ batches: await Promise.all(rows.map(batchOut)), machineId: a.machine.machine_id });
+  }));
+
+  app.post("/api/app/batches", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const b = req.body && typeof req.body === "object" ? req.body : {};
+    const name = String(b.name || "").trim().slice(0, 100);
+    if (!name) return res.status(400).json({ message: "Tên mẻ không được để trống" });
+    const total = clampN(b.totalDays, 1, 365, 19), ts = nowIso();
+    try {
+      const r = await run("INSERT INTO projects (user_id, machine_id, name, description, total_days, videos_per_day, cycle_days, warn_days, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [a.user.id, a.machine.machine_id, name, String(b.description || "").slice(0, 500), total, clampN(b.videosPerDay, 1, 100, 3), clampN(b.cycleDays, 1, 365, total), clampN(b.warnDays, 0, 30, 1), ts, ts]);
+      notify(a.user.id, a.machine.machine_id);
+      res.status(201).json(await batchOut(await get("SELECT * FROM projects WHERE id = ?", [r.lastID])));
+    } catch (e) { if (isUnique(e)) return res.status(409).json({ message: "Đã có mẻ tên “" + name + "”" }); throw e; }
+  }, { lock: true }));
+
+  app.put("/api/app/batches/:id", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const row = await myBatch(a, req.params.id);
+    if (!row) return res.status(404).json({ message: "Không tìm thấy mẻ" });
+    const b = req.body && typeof req.body === "object" ? req.body : {};
+    const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
+    const name = has("name") ? String(b.name).trim().slice(0, 100) : row.name;
+    if (!name) return res.status(400).json({ message: "Tên mẻ không được để trống" });
+    try {
+      await run("UPDATE projects SET name=?, description=?, total_days=?, videos_per_day=?, cycle_days=?, warn_days=?, updated_at=? WHERE id=?",
+        [name, has("description") ? String(b.description || "").slice(0, 500) : row.description, has("totalDays") ? clampN(b.totalDays, 1, 365, row.total_days) : row.total_days,
+          has("videosPerDay") ? clampN(b.videosPerDay, 1, 100, row.videos_per_day) : row.videos_per_day, has("cycleDays") ? clampN(b.cycleDays, 1, 365, row.cycle_days) : row.cycle_days,
+          has("warnDays") ? clampN(b.warnDays, 0, 30, row.warn_days) : row.warn_days, nowIso(), row.id]);
+    } catch (e) { if (isUnique(e)) return res.status(409).json({ message: "Đã có mẻ tên “" + name + "”" }); throw e; }
+    notify(a.user.id, a.machine.machine_id);
+    res.json(await batchOut(await get("SELECT * FROM projects WHERE id = ?", [row.id])));
+  }, { lock: true }));
+
+  app.delete("/api/app/batches/:id", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const row = await myBatch(a, req.params.id);
+    if (!row) return res.status(404).json({ message: "Không tìm thấy mẻ" });
+    await run("DELETE FROM projects WHERE id = ?", [row.id]);
+    notify(a.user.id, a.machine.machine_id);
+    res.json({ message: "OK" });
+  }, { lock: true }));
+
+  // Thêm kênh vào mẻ theo GPM Profile ID (chọn từ danh sách GPM trong app). Một profile chỉ ở một nơi.
+  app.post("/api/app/batches/:id/channels", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const row = await myBatch(a, req.params.id);
+    if (!row) return res.status(404).json({ message: "Không tìm thấy mẻ" });
+    const gpm = String(req.body?.gpmProfileId || "").trim().slice(0, 100);
+    if (!gpm) return res.status(400).json({ message: "Thiếu GPM Profile ID" });
+    const taken = await gpmOwner(a.user.id, gpm);
+    if (taken) return res.status(409).json({ message: taken.kind === "batch" ? "Kênh này đang ở mẻ “" + taken.name + "”. Xóa khỏi mẻ đó trước." : "Kênh này đang chạy Auto (“" + taken.name + "”). Một kênh chỉ ở một nơi.", code: "gpm-taken" });
+    const ts = nowIso();
+    await run("INSERT INTO project_channels (project_id, name, gpm_profile_id, created_at, updated_at) VALUES (?,?,?,?,?)", [row.id, String(req.body?.name || gpm).trim().slice(0, 100), gpm, ts, ts]);
+    notify(a.user.id, a.machine.machine_id);
+    res.status(201).json(await batchOut(row));
+  }, { lock: true }));
+
+  // Xóa một kênh khỏi mẻ (mẻ vẫn giữ các kênh còn lại)
+  app.delete("/api/app/batches/:id/channels/:gpm", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const row = await myBatch(a, req.params.id);
+    if (!row) return res.status(404).json({ message: "Không tìm thấy mẻ" });
+    const r = await run("DELETE FROM project_channels WHERE project_id = ? AND gpm_profile_id = ?", [row.id, String(req.params.gpm || "").slice(0, 100)]);
+    if (!r.changes) return res.status(404).json({ message: "Kênh không có trong mẻ" });
+    notify(a.user.id, a.machine.machine_id);
+    res.json(await batchOut(row));
+  }, { lock: true }));
+
+  // Ghi mốc "đã render xong" cho mẻ (từ lần render cuối cộng chu kỳ ra hạn render tiếp)
+  app.post("/api/app/batches/:id/rendered", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const row = await myBatch(a, req.params.id);
+    if (!row) return res.status(404).json({ message: "Không tìm thấy mẻ" });
+    await run("UPDATE projects SET last_render_at = ?, updated_at = ? WHERE id = ?", [nowIso(), nowIso(), row.id]);
+    notify(a.user.id, a.machine.machine_id);
+    res.json(await batchOut(await get("SELECT * FROM projects WHERE id = ?", [row.id])));
   }, { lock: true }));
 
   return { initDb, MAX_PER_USER, refreshExpiries };

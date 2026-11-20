@@ -62,13 +62,19 @@ test("kênh: upload lỗi = error, chờ upload = warning; báo kể cả khi k�
   assert.deepEqual(a.map((x) => [x.type, x.severity]), [["upload_error", "error"], ["upload_waiting", "warning"]]);
 });
 
-test("lịch đăng: còn < 12 giờ warning, đã qua error, còn xa thì im, kênh không upload tự động thì im", () => {
+test("lịch đăng: còn <= 1 ngày warning, đã qua error, còn xa thì im; cảnh báo cả kênh upload tay nếu đã có scheduled_until", () => {
   const at = (h) => new Date(NOW.getTime() + h * 3600000).toISOString();
-  assert.deepEqual(run({ channels: [chan({ scheduled_until: at(5) })] }).map((a) => [a.type, a.severity]), [["schedule_low", "warning"]]);
+  // Còn 12 giờ (0.5 ngày) -> warning vì <= 1 ngày
+  assert.deepEqual(run({ channels: [chan({ scheduled_until: at(12) })] }).map((a) => [a.type, a.severity]), [["schedule_low", "warning"]]);
+  // Còn 20 giờ (~0.83 ngày) -> warning vì <= 1 ngày
+  assert.deepEqual(run({ channels: [chan({ scheduled_until: at(20) })] }).map((a) => [a.type, a.severity]), [["schedule_low", "warning"]]);
+  // Đã qua -> error
   assert.deepEqual(run({ channels: [chan({ scheduled_until: at(-2) })] }).map((a) => [a.type, a.severity]), [["schedule_low", "error"]]);
+  // Còn 30 giờ (> 1 ngày) -> im
   assert.deepEqual(run({ channels: [chan({ scheduled_until: at(30) })] }), []);
-  assert.deepEqual(run({ channels: [chan({ scheduled_until: at(-2), upload_enabled: 0 })] }), []);
-  assert.deepEqual(run({ channels: [chan({ scheduled_until: at(-2), has_gpm: 0 })] }), []);
+  // Kênh upload tay (không có GPM, không có post_times) nhưng đã có scheduled_until: vẫn cảnh báo
+  assert.deepEqual(run({ channels: [chan({ scheduled_until: at(-2), upload_enabled: 0, has_gpm: 0, post_times: "" })] }).map((a) => a.type), ["schedule_low"]);
+  // Chưa có scheduled_until: im
   assert.deepEqual(run({ channels: [chan({ scheduled_until: null })] }), []);
 });
 
