@@ -14,6 +14,7 @@
     <div class="app">
       <header class="header">
         <div class="header-logo">
+          <button class="btn-icon menu-btn" id="menu-btn" aria-label="Menu"></button>
           <img src="/assets/icon.ico" alt="" />
           <span class="header-title">VidMaster</span>
           <span class="header-sub hide-sm">Control</span>
@@ -24,39 +25,56 @@
         </div>
       </header>
 
-      <main class="content">
-        <div class="tab-header">
-          <div><h2>Dashboard</h2><p>Tình hình các kênh của bạn và những gì cần xử lý</p></div>
-          <button class="btn btn-secondary" id="refresh-btn"><span data-icon="refresh"></span>Làm mới</button>
-        </div>
+      <div class="layout">
+        <nav class="sidebar" id="sidebar" aria-label="Điều hướng">
+          <div class="nav-title">Tổng quan</div>
+          <button class="tab-button active" data-tab="overview"><span data-icon="dashboard"></span>Dashboard</button>
+          <button class="tab-button hidden" data-tab="monitor"><span data-icon="activity"></span>Giám sát<span class="count hidden" id="count-monitor">0</span></button>
+          <div class="nav-title" style="margin-top:12px">Quản lý</div>
+          <button class="tab-button hidden" data-tab="channels"><span data-icon="film"></span>Kênh</button>
+          <button class="tab-button" data-tab="machines"><span data-icon="machine"></span>Máy của tôi<span class="count" id="count-machines">0</span></button>
+        </nav>
 
-        <div id="dash-root" class="hidden"></div>
+        <main class="content">
+          <!-- ===== Tổng quan ===== -->
+          <section class="tab-content active" id="tab-overview">
+            <div class="tab-header">
+              <div><h2>Dashboard</h2><p>Tình hình các kênh của bạn và những gì cần xử lý</p></div>
+              <button class="btn btn-secondary" id="refresh-btn"><span data-icon="refresh"></span>Làm mới</button>
+            </div>
+            <div id="dash-root" class="hidden"></div>
+            <div id="overview-empty" class="hidden"></div>
+          </section>
 
-        <div class="tab-header" style="margin-top:var(--space-2xl)">
-          <div><h2 style="font-size:17px">Máy của tôi</h2><p>Các máy đã được cấp license cho tài khoản của bạn</p></div>
-        </div>
+          <!-- ===== Giám sát ===== -->
+          <section class="tab-content" id="tab-monitor">
+            <div class="tab-header"><div><h2>Giám sát</h2><p>Trạng thái máy, kênh, cảnh báo và proxy của bạn. Chỉ xem, không điều khiển.</p></div></div>
+            <div id="monitor-root"></div>
+          </section>
 
-        <div class="stats">
-          <div class="card stat"><div class="stat-icon purple"><span data-icon="machine"></span></div><div><div class="stat-value" id="s-total">0</div><div class="stat-label">Tổng số máy</div></div></div>
-          <div class="card stat"><div class="stat-icon green"><span data-icon="checkCircle"></span></div><div><div class="stat-value" id="s-active">0</div><div class="stat-label">License active</div></div></div>
-          <div class="card stat"><div class="stat-icon red"><span data-icon="ban"></span></div><div><div class="stat-value" id="s-revoked">0</div><div class="stat-label">Bị thu hồi</div></div></div>
-        </div>
+          <!-- ===== Kênh ===== -->
+          <section class="tab-content" id="tab-channels">
+            <div class="tab-header"><div><h2>Cấu hình kênh</h2><p>Kiểu render, giờ đăng và lịch của từng kênh. App trên máy sẽ lấy cấu hình từ đây.</p></div></div>
+            <div id="channels-root"></div>
+          </section>
 
-        <div class="card">
-          <div class="panel-title">Danh sách máy</div>
-          <div id="machines"></div>
-        </div>
-
-        <div id="channels-wrap" class="hidden" style="margin-top:var(--space-2xl)">
-          <div class="tab-header"><div><h2>Cấu hình kênh</h2><p>Kiểu render, giờ đăng và lịch của từng kênh. App trên máy sẽ lấy cấu hình từ đây.</p></div></div>
-          <div id="channels-root"></div>
-        </div>
-
-        <div id="monitor-wrap" class="hidden" style="margin-top:var(--space-2xl)">
-          <div class="tab-header"><div><h2>Giám sát</h2><p>Trạng thái máy, kênh, cảnh báo và proxy của bạn</p></div></div>
-          <div id="monitor-root"></div>
-        </div>
-      </main>
+          <!-- ===== Máy của tôi ===== -->
+          <section class="tab-content" id="tab-machines">
+            <div class="tab-header">
+              <div><h2>Máy của tôi</h2><p>Các máy đã được cấp license cho tài khoản của bạn</p></div>
+            </div>
+            <div class="stats">
+              <div class="card stat"><div class="stat-icon purple"><span data-icon="machine"></span></div><div><div class="stat-value" id="s-total">0</div><div class="stat-label">Tổng số máy</div></div></div>
+              <div class="card stat"><div class="stat-icon green"><span data-icon="checkCircle"></span></div><div><div class="stat-value" id="s-active">0</div><div class="stat-label">License active</div></div></div>
+              <div class="card stat"><div class="stat-icon red"><span data-icon="ban"></span></div><div><div class="stat-value" id="s-revoked">0</div><div class="stat-label">Bị thu hồi</div></div></div>
+            </div>
+            <div class="card">
+              <div class="panel-title">Danh sách máy</div>
+              <div id="machines"></div>
+            </div>
+          </section>
+        </main>
+      </div>
     </div>
 
     <script src="/js/ui.js"></script>
@@ -70,37 +88,25 @@
     <script>
       const $ = (id) => document.getElementById(id);
       let me = Auth.user();
-      let Dashboard = null;
+      let Dashboard = null, mon = null;
       if (!Auth.token()) location.replace("/login.html");
-      // Quyền lấy mới từ server; ai có quyền quản trị thì chuyển sang trang quản trị
-      Auth.refresh().then((u) => {
-        me = { ...me, ...u };
-        if (homeFor(me.permissions) === "/admin.html") return location.replace("/admin.html");
-        UserMenu.update(me);
-        const can = (p) => me.permissions.includes(p);
-        if (can("channels:read") || can("channels:read:own")) {
-          $("channels-wrap").classList.remove("hidden");
-          ChannelsView.mount($("channels-root"), { admin: can("channels:read") });
-        }
-        if (can("monitor:read") || can("monitor:read:own")) {
-          $("monitor-wrap").classList.remove("hidden");
-          const mon = Monitor.mount($("monitor-root"), { can });
-          $("dash-root").classList.remove("hidden");
-          Dashboard = DashboardView.mount($("dash-root"), {
-            onOpenMachine: (id) => { mon.openMachine(id); $("monitor-wrap").scrollIntoView({ behavior: "smooth" }); },
-            onOpenMonitor: () => $("monitor-wrap").scrollIntoView({ behavior: "smooth" }),
-          });
-          Notifications.mount($("notif-bell"), {
-            onOpenMonitor: (it) => { const id = it.machine_id || it.machineId; if (id) mon.openMachine(id); $("monitor-wrap").scrollIntoView({ behavior: "smooth" }); },
-          });
-        }
-        if (!me.permissions.includes("machines:read:own")) {
-          $("machines").innerHTML = `<div class="empty">${icon("lock")}<strong>Chưa được cấp quyền</strong>Vai trò của bạn chưa có quyền xem máy. Liên hệ quản trị viên.</div>`;
-        } else load();
-      }).catch(() => {});
 
       hydrateIcons();
       UserMenu.mount($("user-menu"), me);
+      $("menu-btn").innerHTML = icon("menu");
+      $("menu-btn").onclick = () => $("sidebar").classList.toggle("open");
+
+      // ---------- Tabs (cùng cách làm với trang quản trị) ----------
+      // Chỉ nhớ tab đang mở trong phiên; tab không còn quyền thì về Dashboard.
+      function switchTab(name) {
+        document.querySelectorAll(".tab-button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+        document.querySelectorAll(".tab-content").forEach((s) => s.classList.toggle("active", s.id === "tab-" + name));
+        $("sidebar").classList.remove("open");
+        try { sessionStorage.setItem("user_tab", name); } catch {}
+      }
+      document.querySelectorAll(".tab-button").forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
+      // Đóng sidebar (màn hình hẹp) khi bấm ra ngoài
+      document.querySelector(".content").addEventListener("click", () => $("sidebar").classList.remove("open"));
 
       async function load(showToast = false) {
         try {
@@ -109,6 +115,7 @@
           $("s-total").textContent = list.length;
           $("s-active").textContent = active;
           $("s-revoked").textContent = list.length - active;
+          $("count-machines").textContent = list.length;
           $("machines").innerHTML = list.length
             ? `<div class="machine-grid">${list.map((m) => `
                 <div class="machine-card ${m.status === "active" ? "ok" : "bad"}">
@@ -126,6 +133,46 @@
       }
       $("refresh-btn").onclick = () => { load(true); Dashboard?.reload(); };
 
+      // Quyền lấy mới từ server (admin có thể đã đổi quyền); ai có quyền quản trị thì chuyển sang trang quản trị
+      Auth.refresh().then((u) => {
+        me = { ...me, ...u };
+        if (homeFor(me.permissions) === "/admin.html") return location.replace("/admin.html");
+        UserMenu.update(me);
+        const can = (p) => me.permissions.includes(p);
+        const vis = {
+          overview: true,
+          monitor: can("monitor:read") || can("monitor:read:own"),
+          channels: can("channels:read") || can("channels:read:own"),
+          machines: true,
+        };
+        document.querySelectorAll(".tab-button").forEach((b) => b.classList.toggle("hidden", !vis[b.dataset.tab]));
+
+        if (vis.channels) ChannelsView.mount($("channels-root"), { admin: can("channels:read") });
+        if (vis.monitor) {
+          $("dash-root").classList.remove("hidden");
+          mon = Monitor.mount($("monitor-root"), {
+            can,
+            onAlertCount: (c) => { const el = $("count-monitor"); el.textContent = c; el.classList.toggle("hidden", !c); },
+          });
+          Dashboard = DashboardView.mount($("dash-root"), {
+            onOpenMachine: (id) => { switchTab("monitor"); mon.openMachine(id); },
+            onOpenMonitor: () => switchTab("monitor"),
+          });
+          Notifications.mount($("notif-bell"), {
+            onOpenMonitor: (it) => { switchTab("monitor"); const id = it.machine_id || it.machineId; if (id) mon.openMachine(id); },
+          });
+        } else {
+          $("overview-empty").classList.remove("hidden");
+          $("overview-empty").innerHTML = `<div class="card"><div class="empty">${icon("lock")}<strong>Chưa được cấp quyền giám sát</strong>Vai trò của bạn chưa có quyền xem tình hình kênh. Xem danh sách máy ở mục “Máy của tôi”, hoặc liên hệ quản trị viên.</div></div>`;
+        }
+        if (!me.permissions.includes("machines:read:own")) {
+          $("machines").innerHTML = `<div class="empty">${icon("lock")}<strong>Chưa được cấp quyền</strong>Vai trò của bạn chưa có quyền xem máy. Liên hệ quản trị viên.</div>`;
+        } else load();
+
+        // Mở lại tab đã xem trong phiên, nếu còn quyền
+        let t = null; try { t = sessionStorage.getItem("user_tab"); } catch {}
+        if (t && vis[t] && $("tab-" + t)) switchTab(t);
+      }).catch(() => {});
     </script>
   </body>
 </html>
