@@ -127,6 +127,7 @@ const ADAPTERS = { proxyvn };
 
 module.exports = function createProviders({ app, run, get, all, authenticate, requirePermission, fetchImpl = globalThis.fetch, log = console, sleepFn }) {
   const syncing = new Set();
+  let onSynced = null; // gọi sau mỗi lần đồng bộ thành công (channels dùng để cập nhật hạn đã biết của các kênh)
   const lastManual = new Map();
   let timer = null;
   const nowIso = () => new Date().toISOString();
@@ -185,6 +186,7 @@ module.exports = function createProviders({ app, run, get, all, authenticate, re
         await run(`DELETE FROM provider_proxies WHERE provider_id = ? AND synced_at < ?`, [id, ts]);
       }
       await applyExpiry();
+      if (onSynced) { try { await onSynced(id); } catch (e) { log.error("provider onSynced:", e?.message || e); } }
       const msg = r.noneFound ? "Kết nối được nhưng tài khoản chưa có proxy nào" : `Đã lấy ${r.items.length} proxy${r.partial ? " (một số loại lỗi mạng, sẽ thử lại)" : ""}`;
       await setStatus(id, r.partial ? "partial" : "ok", msg);
       return { ok: true, count: r.items.length };
@@ -199,6 +201,40 @@ module.exports = function createProviders({ app, run, get, all, authenticate, re
   async function syncAll() {
     const list = await all("SELECT id FROM proxy_providers WHERE enabled = 1");
     for (const { id } of list) await syncOne(id);
+  }
+
+  // ---------------- Tra hạn của MỘT proxy theo IP ----------------
+  // Tìm trong kho đã đồng bộ trước (nhanh). Không thấy thì hỏi LẦN LƯỢT từng nhà cung cấp đang bật (theo thứ tự thêm vào):
+  // đồng bộ kho của nhà cung cấp đó, nếu có đúng IP thì DỪNG và trả hạn, không hỏi tiếp các nhà cung cấp sau.
+  // Khớp ip:port trước; nếu không có thì khớp theo IP khi IP đó chỉ thuộc một proxy duy nhất (không đoán khi mơ hồ).
+  async function lookupCache(addr) {
+    const exact = await get(`SELECT pp.expires_at, pp.provider_id, p.name FROM provider_proxies pp JOIN proxy_providers p ON p.id = pp.provider_id
+      WHERE pp.addr = ? AND pp.expires_at IS NOT NULL ORDER BY pp.expires_at DESC LIMIT 1`, [addr]);
+    if (exact) return { expiresAt: exact.expires_at, providerId: exact.provider_id, providerName: exact.name, match: "addr" };
+    const ip = addr.split(":")[0];
+    const same = await all("SELECT DISTINCT pp.addr FROM provider_proxies pp WHERE pp.ip = ? AND pp.expires_at IS NOT NULL", [ip]);
+    if (same.length === 1) {
+      const r = await get(`SELECT pp.expires_at, pp.provider_id, p.name FROM provider_proxies pp JOIN proxy_providers p ON p.id = pp.provider_id WHERE pp.addr = ? ORDER BY pp.expires_at DESC LIMIT 1`, [same[0].addr]);
+      if (r) return { expiresAt: r.expires_at, providerId: r.provider_id, providerName: r.name, match: "ip" };
+    }
+    return null;
+  }
+  async function waitIdle(id, maxMs = 30000) {
+    const t0 = Date.now();
+    while (syncing.has(id) && Date.now() - t0 < maxMs) await new Promise((r) => setTimeout(r, 200));
+  }
+  async function findExpiry(addrIn, { force = false } = {}) {
+    const addr = String(addrIn || "").trim().toLowerCase();
+    if (!/^[a-z0-9.-]+:\d{1,5}$/.test(addr)) return null;
+    if (!force) { const hit = await lookupCache(addr); if (hit) return hit; }
+    const list = await all("SELECT id FROM proxy_providers WHERE enabled = 1 ORDER BY id");
+    for (const { id } of list) {
+      const r = await syncOne(id);
+      if (r && r.skipped) await waitIdle(id); // đang đồng bộ dở thì chờ xong rồi đọc kho
+      const hit = await lookupCache(addr);
+      if (hit) return hit;
+    }
+    return null;
   }
 
   function start() {
@@ -300,7 +336,7 @@ module.exports = function createProviders({ app, run, get, all, authenticate, re
     } catch (e) { log.error("provider proxies:", e); res.status(500).json({ message: "Failed to load proxies" }); }
   });
 
-  return { initDb, start, stop, syncOne, syncAll, applyExpiry };
+  return { initDb, start, stop, syncOne, syncAll, applyExpiry, findExpiry, lookupCache, setOnSynced: (fn) => { onSynced = fn; } };
 };
 
 module.exports.internals = { parseLooseObjects, unixToIso, normalizeItem, encryptKey, decryptKey, PROXYVN_TYPES, ADAPTERS, ProviderError };

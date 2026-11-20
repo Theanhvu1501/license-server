@@ -120,25 +120,31 @@
       }
 
       // Số ngày còn lại của proxy (lấy từ nhà cung cấp proxy đã kết nối ở tab Cấu hình), giống cột hạn proxy trong Giám sát
-      function proxyBadge(c) {
+      function proxyBadge(c, short = false) {
         if (!c.proxy) return "";
-        const d = c.proxyDaysLeft;
-        if (d === null || d === undefined) return `<span class="cv-px none" title="Chưa biết hạn: kết nối nhà cung cấp proxy ở tab Cấu hình để tự lấy ngày hết hạn">Proxy: chưa rõ hạn</span>`;
-        const cls = d <= 0 ? "bad" : d <= 3 ? "bad" : d <= 7 ? "warn" : "ok";
-        return `<span class="cv-px ${cls}" title="Hết hạn ${esc(fmtDate(c.proxyExpiresAt, false))}">${d <= 0 ? "Proxy đã hết hạn" : `Proxy còn ${d} ngày`}</span>`;
+        const d = c.proxyDaysLeft, st2 = c.proxyExpiryState;
+        if (d === null || d === undefined) {
+          if (st2 === "searching") return `<span class="cv-px none" title="Đang hỏi nhà cung cấp proxy…">${short ? "…" : "Đang tra hạn…"}</span>`;
+          return `<span class="cv-px none" title="${st2 === "notfound" ? "Không nhà cung cấp nào đã kết nối có IP này" : "Chưa tra được hạn: cần kết nối nhà cung cấp proxy ở tab Cấu hình"}">${short ? "?" : "Chưa rõ hạn"}</span>`;
+        }
+        const cls = d <= 3 ? "bad" : d <= 7 ? "warn" : "ok";
+        const prov = c.proxyExpiryProvider ? " · " + esc(c.proxyExpiryProvider) : "";
+        return `<span class="cv-px ${cls}" title="Hết hạn ${esc(fmtDate(c.proxyExpiresAt, false))}${prov}">${d <= 0 ? "Hết hạn" : short ? d + " ngày" : `Còn ${d} ngày`}</span>`;
       }
       const modeChip = (m) => `<span class="chip">${esc(MODE_LABEL[m] || m)}</span>`;
       // Một dòng gọn: bấm vào dòng để mở thông tin kênh ở khung bên cạnh
       function rowHtml(c) {
-        const w = c.warnings, cur = !!(st.cur && st.cur.id === c.id);
+        const w = c.warnings, cur = !!(st.cur && st.cur.id === c.id), vs = c.videoStats;
+        const full = vs.perDay > 0 && vs.today >= vs.perDay;
         return `<tr data-id="${c.id}" tabindex="0" title="Bấm để xem và sửa kênh" class="cv-row${st.sel.has(c.id) ? " cv-selected" : ""}${cur ? " cv-current" : ""}"${cur ? ' aria-current="true"' : ""}>
           <td class="cv-c-sel"><input type="checkbox" class="cv-sel" data-id="${c.id}" aria-label="Chọn ${esc(c.name)}"${st.sel.has(c.id) ? " checked" : ""} /></td>
           <td><div class="cv-name"><strong>${esc(c.name)}</strong>${w.length ? `<span class="cv-warn" tabindex="0" role="button" data-tip="c:${c.id}" aria-label="${w.length} cảnh báo: ${esc(w.map((x) => x.message).join("; "))}">${icon("alert")}${w.length}</span>` : ""}</div>
-            <div class="cv-sub">${admin ? `@${esc(c.ownerUsername)}` : ""}${admin && c.uploadEnabled ? " · " : ""}${c.uploadEnabled ? "tự upload" : "chỉ render"}${c.proxy ? " " + proxyBadge(c) : ""}</div></td>
+            <div class="cv-sub">${admin ? `@${esc(c.ownerUsername)} · ` : ""}${modeChip(c.renderMode)}</div></td>
           <td><button type="button" class="cv-switch" role="switch" aria-checked="${c.enabled}" aria-label="Bật kênh ${esc(c.name)}" data-act="toggle" data-id="${c.id}"><i></i></button></td>
-          <td>${modeChip(c.renderMode)}</td>
-          <td class="num hide-sm">${c.videosPerDay}</td>
-          <td class="num cv-posted" title="Đã đăng ${c.videoStats.posted} trên tổng ${c.videoStats.total} video (còn ${c.videoStats.fresh} chưa làm, ${c.videoStats.waiting} chờ upload)"><b>${c.videoStats.posted}</b><span>/${c.videoStats.total}</span></td></tr>`;
+          <td class="cv-pxcell">${c.proxy ? proxyBadge(c, true) : '<span class="muted">—</span>'}</td>
+          <td class="num cv-today${full ? " full" : ""}" title="Video đã up hôm nay / số video cấu hình mỗi ngày"><b>${vs.today}</b><span>/${vs.perDay}</span></td>
+          <td class="num cv-errs${vs.errors ? " has" : ""}" title="Video đang ở trạng thái lỗi hoặc bị bỏ qua (mở kênh, tab Video, lọc 'Lỗi' để xem)">${vs.errors || "0"}</td>
+          <td class="num cv-posted hide-sm" title="Đã đăng ${vs.posted} trên tổng ${vs.total} video (còn ${vs.fresh} chưa làm, ${vs.waiting} chờ upload)"><b>${vs.posted}</b><span>/${vs.total}</span></td></tr>`;
       }
 
       // Một khối cho mỗi máy (kèm khối "Chưa gán máy"), kênh nằm trong khối của máy chạy nó.
@@ -171,12 +177,12 @@
         const head = `<div class="cv-ghead">
           <button type="button" class="cv-gtoggle" data-g="${esc(g.key || "__none")}" aria-expanded="${open}" aria-label="${open ? "Thu gọn" : "Mở"} ${title}">${icon("chevron")}</button>
           <div class="cv-ginfo"><div class="cv-gtitle">${icon(m ? "machine" : "alert")}<strong>${title}</strong>${status}</div><div class="cv-gsub">${sub}</div></div>
-          <div class="cv-gstats"><span title="Số kênh"><b>${rows.length}</b> kênh</span><span title="Đang bật"><b>${on}</b> bật</span><span title="Tổng video mỗi ngày của các kênh đang bật"><b>${perDay}</b> video/ngày</span>${warn ? `<span class="cv-gwarn" tabindex="0" role="button" data-tip="g:${esc(g.key || "__none")}" aria-label="${warn} kênh có cảnh báo">${icon("alert")}${warn}</span>` : ""}</div>
+          <div class="cv-gstats"><span title="Số kênh"><b>${rows.length}</b> kênh</span><span title="Đang bật"><b>${on}</b> bật</span><span title="Video đã up hôm nay / tổng video mỗi ngày của các kênh đang bật"><b>${rows.filter((c) => c.enabled).reduce((a, c) => a + c.videoStats.today, 0)}/${perDay}</b> up hôm nay</span>${rows.reduce((a, c) => a + c.videoStats.errors, 0) ? `<span class="cv-gerr" title="Tổng video lỗi hoặc bị bỏ qua của các kênh trong máy này"><b>${rows.reduce((a, c) => a + c.videoStats.errors, 0)}</b> lỗi</span>` : ""}${warn ? `<span class="cv-gwarn" tabindex="0" role="button" data-tip="g:${esc(g.key || "__none")}" aria-label="${warn} kênh có cảnh báo">${icon("alert")}${warn}</span>` : ""}</div>
           <div class="cv-gact">${rows.length ? `<label class="cv-gall"><input type="checkbox" class="cv-gsel" data-g="${esc(g.key)}" aria-label="Chọn mọi kênh của ${title}"${sel === rows.length ? " checked" : ""} /><span>Chọn hết</span></label>` : ""}
             ${m ? `<button type="button" class="btn btn-secondary btn-sm" data-gact="add" data-m="${esc(g.key)}">${icon("plus")}Thêm kênh</button><button type="button" class="btn btn-secondary btn-sm" data-gact="import" data-m="${esc(g.key)}" title="Nhập kênh từ file Excel vào máy này">${icon("upload")}Nhập Excel</button>` : ""}</div>
         </div>`;
         const body = !open ? "" : rows.length
-          ? `<div class="table-wrap"><table class="cv-table"><thead><tr><th class="cv-c-sel"></th><th>Kênh</th><th>Bật</th><th>Kiểu render</th><th class="hide-sm">Video/ngày</th><th title="Số video đã đăng / tổng số video trong danh sách">Đã đăng</th></tr></thead><tbody>${rows.map(rowHtml).join("")}</tbody></table></div>`
+          ? `<div class="table-wrap"><table class="cv-table"><thead><tr><th class="cv-c-sel"></th><th>Kênh</th><th>Bật</th><th title="Số ngày còn lại của proxy">Hạn proxy</th><th title="Video đã up hôm nay / số video cấu hình mỗi ngày">Hôm nay</th><th title="Số video lỗi hoặc bị bỏ qua">Lỗi</th><th class="hide-sm" title="Tổng đã đăng / tổng video trong danh sách">Tổng</th></tr></thead><tbody>${rows.map(rowHtml).join("")}</tbody></table></div>`
           : `<div class="cv-gempty">${icon("film")}<div><strong>Máy này chưa có kênh nào</strong><span>Bấm “Thêm kênh” hoặc “Nhập Excel” để đưa kênh vào máy này.</span></div></div>`;
         return `<section class="card cv-group${open ? "" : " closed"}${m && !m.online && m.status === "active" ? " off" : ""}" data-m="${esc(g.key)}">${head}${body}</section>`;
       }
@@ -204,11 +210,21 @@
           <button type="button" class="btn btn-secondary btn-sm" data-bulk="clear">Bỏ chọn</button>`;
       }
 
+      // Sau khi bấm "Tra lại" hoặc đổi proxy: hỏi lại vài lần cho đến khi có hạn hoặc hết kiên nhẫn
+      let pollTimer = null;
+      function pollExpiry(id, n = 0) {
+        clearTimeout(pollTimer);
+        const c = byId(id); if (!c || !c.proxy || c.proxyExpiresAt || n > 12) return;
+        pollTimer = setTimeout(async () => { await load(); const c2 = byId(id); if (c2 && c2.proxy && !c2.proxyExpiresAt && c2.proxyExpiryState === "searching") pollExpiry(id, n + 1); }, 2500);
+      }
       async function load(showToast) {
         try {
           const d = await api("/api/channel-configs");
           st.data = { channels: d.channels, machines: d.machines, users: d.users || [], limits: d.limits || {} };
           st.loaded = true; fillFilters(); renderList(); syncSide();
+          // Có kênh đang tra hạn ở nền thì hỏi lại sau ít giây để hiện kết quả
+          const searching = st.data.channels.find((x) => x.proxy && !x.proxyExpiresAt && x.proxyExpiryState === "searching");
+          if (searching) pollExpiry(searching.id);
           if (showToast) toast("Đã làm mới");
         } catch (e) { toast(e.message, "error"); if (!st.loaded) $id("cv-groups").innerHTML = `<div class="card"><div class="empty">${icon("alert")}<strong>Không tải được</strong>${esc(e.message)}</div></div>`; }
       }
@@ -267,7 +283,7 @@
       function renderHead() {
         const c = curChannel(), isNew = st.cur.id === "new";
         const m = c ? st.data.machines.find((x) => x.machine_id === c.machineId) : null;
-        const sub = isNew ? "Cấu hình render và lịch đăng của kênh mới" : [admin ? "@" + c.ownerUsername : "", m ? machineName(m) : "Chưa gán máy", `đã đăng ${c.videoStats.posted}/${c.videoStats.total} video`].filter(Boolean).join(" · ");
+        const sub = isNew ? "Cấu hình render và lịch đăng của kênh mới" : [admin ? "@" + c.ownerUsername : "", m ? machineName(m) : "Chưa gán máy", `hôm nay ${c.videoStats.today}/${c.videoStats.perDay}`, c.videoStats.errors ? `${c.videoStats.errors} lỗi` : "", `đã đăng ${c.videoStats.posted}/${c.videoStats.total} video`].filter(Boolean).join(" · ");
         $id("cv-phead").innerHTML = `<div class="cv-ptitle"><strong>${esc(isNew ? "Thêm kênh" : c.name)}</strong><span>${esc(sub)}</span></div>
           <div class="cv-pbtns">${isNew ? "" : `<button type="button" class="btn-icon ok" data-p="clone" title="Nhân bản kênh" aria-label="Nhân bản kênh">${icon("copy")}</button><button type="button" class="btn-icon danger" data-p="del" title="Xóa kênh" aria-label="Xóa kênh">${icon("trash")}</button>`}<button type="button" class="btn-icon" data-p="close" title="Đóng (Esc)" aria-label="Đóng khung chi tiết">${icon("x")}</button></div>`;
       }
@@ -351,26 +367,22 @@
           <ul>${c.warnings.map((x) => `<li><button type="button" data-fix="${esc(x.field)}">${fieldLabel(x.field) ? `<b>${esc(fieldLabel(x.field))}</b>` : ""}${esc(x.message)}<span>Đi tới ô</span></button></li>`).join("")}</ul></div>`;
       }
 
-      // Ngày hết hạn proxy: tự lấy từ nhà cung cấp nếu proxy nằm trong tài khoản đã kết nối; không thì nhập tay (dùng chung cho mọi kênh cùng proxy)
-      function expiryField(c, raw) {
-        if (c && c.proxyExpirySource === "provider") {
-          return `<div class="form-group"><label>Ngày hết hạn proxy</label><div class="cv-expauto">${icon("check")}<span><b>${esc(fmtDate(c.proxyExpiresAt, false))}</b> · tự lấy từ nhà cung cấp proxy (còn ${c.proxyDaysLeft} ngày)</span></div></div>`;
-        }
-        const v = raw.proxyExpiresAt !== undefined ? raw.proxyExpiresAt : (c ? c.proxyExpiryManual : "");
-        return `<div class="form-group"><label for="cvf-proxyExpiresAt">Ngày hết hạn proxy <span class="hint">(nhập tay)</span></label>
-          <input type="date" id="cvf-proxyExpiresAt" data-k="proxyExpiresAt" value="${esc(v || "")}" />
-          <div class="cv-help">Proxy này chưa có trong tài khoản nhà cung cấp đã kết nối nên không tự lấy được hạn. Nhập ngày hết hạn, các kênh dùng chung proxy này sẽ cùng hiện số ngày còn lại.</div></div>`;
-      }
+      // Proxy nhập MỘT ô như Sheet cũ: ip:port:user:pass. Hạn proxy tự tra từ nhà cung cấp (lần lượt đến khi gặp đúng IP), không nhập tay.
       function proxyBlock(isNew, raw, d) {
         const c = isNew ? null : curChannel();
         const has = !!(c && c.proxyPassSet);
-        const info = c && c.proxy ? `<div class="cv-pxinfo">${proxyBadge(c)}${has ? `<span class="cv-px ok">Đã lưu user ${esc(c.proxyUser || "")}</span>` : '<span class="cv-px bad">Chưa có user/mật khẩu</span>'}</div>` : "";
-        return `<div class="cv-proxy">${fieldBox(S.fieldByKey("proxy"), raw.proxy, "cvf-", false)}${info}
-          <div class="form-row"><div class="form-group"><label for="cvf-proxyUser">User proxy</label><input type="text" id="cvf-proxyUser" data-k="proxyUser" class="mono" value="${esc(raw.proxyUser || "")}" placeholder="${has ? "Để trống = giữ nguyên" : "Tên đăng nhập proxy"}" autocomplete="off" spellcheck="false" /></div>
-            <div class="form-group"><label for="cvf-proxyPass">Mật khẩu proxy</label><input type="password" id="cvf-proxyPass" data-k="proxyPass" class="mono" value="${esc(raw.proxyPass || "")}" placeholder="${has ? "Để trống = giữ nguyên" : "Mật khẩu proxy"}" autocomplete="new-password" spellcheck="false" /></div></div>
-          ${expiryField(c, raw)}
-          ${has ? `<label class="cv-chk cv-clearpx"><input type="checkbox" id="cvf-clearProxyAuth" /><span>Xóa user/mật khẩu proxy đã lưu</span></label>` : ""}
-          <div class="cv-help">Mật khẩu được mã hóa trên máy chủ và không hiển thị lại. App trên máy chạy kênh sẽ dùng luôn, không phải nhập lại.</div></div>`;
+        const s = c ? c.proxyExpiryState : "none";
+        let exp = "";
+        if (c && c.proxy) {
+          if (c.proxyExpiresAt) exp = `<div class="cv-expauto">${icon("check")}<span><b>Hết hạn ${esc(fmtDate(c.proxyExpiresAt, false))}</b> · còn ${c.proxyDaysLeft} ngày${c.proxyExpiryProvider ? ` · theo nhà cung cấp ${esc(c.proxyExpiryProvider)}` : ""}</span></div>`;
+          else exp = `<div class="cv-expwait">${s === "searching" ? icon("refresh") : icon("info")}<span>${s === "searching" ? "Đang hỏi lần lượt các nhà cung cấp proxy để tìm hạn…" : s === "notfound" ? "Không nhà cung cấp nào đã kết nối có IP này. Kiểm tra tab Cấu hình → Nhà cung cấp proxy." : "Chưa tra được hạn proxy."}</span>
+            <button type="button" class="btn btn-secondary btn-sm" data-p="px-expiry">${icon("refresh")}Tra lại</button></div>`;
+        }
+        return `<div class="cv-proxy"><div class="form-group"><label for="cvf-proxy">Proxy tải</label>
+          <input type="text" id="cvf-proxy" data-k="proxy" class="mono" value="${esc(raw.proxy || "")}" placeholder="${has ? "Đã lưu user/mật khẩu. Để nguyên hoặc dán proxy mới: ip:port:user:pass" : "ip:port:user:pass  (vd 113.160.1.2:1080:user:pass)"}" autocomplete="off" spellcheck="false" />
+          <div class="cv-help">Dán như trong Sheet cũ: <b>ip:port:user:pass</b> (thêm <b>socks5://</b> ở đầu nếu cần). User và mật khẩu được tách ra và lưu mã hóa, không hiển thị lại${has ? `. Đang lưu user <b>${esc(c.proxyUser || "")}</b>` : ""}.</div></div>
+          ${exp}
+          ${has ? `<label class="cv-chk cv-clearpx"><input type="checkbox" id="cvf-clearProxyAuth" /><span>Xóa user/mật khẩu proxy đã lưu</span></label>` : ""}</div>`;
       }
       function formBody(isNew) {
         const d = st.draft, raw = d.raw, mode = raw.renderMode || "topTransparent";
@@ -424,12 +436,12 @@
           e.preventDefault(); sync();
           const out = typed(d.raw);
           // Chỉ gửi tham số của kiểu đang chọn; tham số của kiểu khác giữ nguyên trên server
-          const keepK = new Set([...S.CORE_KEYS, "name", "proxyUser", "proxyPass", "proxyExpiresAt", ...S.modeFields(d.raw.renderMode).map((f) => f.key)]);
+          const keepK = new Set([...S.CORE_KEYS, "name", ...S.modeFields(d.raw.renderMode).map((f) => f.key)]);
           for (const k of Object.keys(out)) if (!keepK.has(k)) delete out[k];
           if (d.raw.renderMode !== "composer") delete out.presetName;
           out.machineId = d.machineId || null;
-          if (!out.proxyUser) delete out.proxyUser; if (!out.proxyPass) delete out.proxyPass;
           if ($id("cvf-clearProxyAuth")?.checked) out.clearProxyAuth = true;
+          { const cur = d.rec && d.rec.proxy; const typedProxy = String(d.raw.proxy || "").trim(); if (!isNew && cur && typedProxy === cur) delete out.proxy; } // không đổi thì không gửi
           const btn = $id("cv-save"); busyBtn(btn, true, "Đang lưu…");
           try {
             let saved;
@@ -437,7 +449,7 @@
             else { out.version = d.version; saved = await api(`/api/channel-configs/${d.id}`, { method: "PUT", body: JSON.stringify(out) }); toast("Đã lưu"); }
             st.dirty = false; st.draft = null;
             if (isNew) st.cur = { id: saved.id, tab: "cfg" };
-            await load();
+            await load(); if (saved && saved.proxy && !saved.proxyExpiresAt) pollExpiry(saved.id);
           } catch (err) {
             toast(err.message, "error");
             if (/vừa được sửa/.test(err.message)) { st.dirty = false; st.draft = null; await load(); }
@@ -818,6 +830,13 @@
         if (sw) { const c = byId(Number(sw.dataset.id)); if (c) toggle(c, sw); return; }
         // Nút trong khung chi tiết
         const p = e.target.closest("[data-p]");
+        if (p && p.dataset.p === "px-expiry") {
+          const c = curChannel(); if (!c) return;
+          p.disabled = true;
+          try { await api(`/api/channel-configs/${c.id}/proxy-expiry`, { method: "POST" }); toast("Đang hỏi các nhà cung cấp proxy…"); await load(); pollExpiry(c.id); }
+          catch (err) { toast(err.message, "error"); p.disabled = false; }
+          return;
+        }
         if (p) {
           const act = p.dataset.p, c = curChannel();
           if (act === "close") return closeSide();

@@ -44,7 +44,7 @@
     F("channelUrl", "Link kênh", "text", { section: "core", max: 300, aliases: ["link kênh", "url kênh"], placeholder: "https://www.youtube.com/channel/UC..." }),
     F("postTimes", "Giờ đăng", "times", { section: "core", aliases: ["giờ đăng", "lịch đăng", "post times", "giờ post"], help: "Các khung giờ đăng trong ngày (giờ máy)." }),
     F("gpmProfileId", "GPM Profile ID", "gpm", { section: "core", aliases: ["gpm profile id", "gpm", "profile gpm"], help: "Profile GPM đã đăng nhập kênh này." }),
-    F("proxy", "Proxy tải", "proxy", { section: "core", aliases: ["proxy tải", "proxy"], help: "Chỉ lưu scheme://host:port. User và mật khẩu proxy nhập trong app, không lên web.", placeholder: "socks5://113.160.1.2:1080" }),
+    F("proxy", "Proxy tải", "proxy", { section: "core", aliases: ["proxy tải", "proxy"], help: "Nhập như Sheet cũ: ip:port:user:pass (hoặc socks5://ip:port:user:pass). User và mật khẩu được tách ra và lưu mã hóa.", placeholder: "113.160.1.2:1080:user:pass" }),
     F("monetized", "Kênh BKT", "bool", { section: "core", aliases: ["kênh bkt", "bkt", "bật kiếm tiền", "đã bật kiếm tiền", "kiếm tiền", "monetized"], help: "Kênh đã bật kiếm tiền: hộp thoại upload có thêm bước." }),
     F("presetName", "Preset", "text", { section: "core", max: 80, aliases: ["preset", "bố cục"], modes: ["composer"], placeholder: "Tên preset trong tab Composer" }),
 
