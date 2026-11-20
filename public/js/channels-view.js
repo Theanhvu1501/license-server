@@ -137,7 +137,8 @@
             <div class="cv-sub">${admin ? `@${esc(c.ownerUsername)}` : ""}${admin && c.uploadEnabled ? " · " : ""}${c.uploadEnabled ? "tự upload" : "chỉ render"}${c.proxy ? " " + proxyBadge(c) : ""}</div></td>
           <td><button type="button" class="cv-switch" role="switch" aria-checked="${c.enabled}" aria-label="Bật kênh ${esc(c.name)}" data-act="toggle" data-id="${c.id}"><i></i></button></td>
           <td>${modeChip(c.renderMode)}</td>
-          <td class="num hide-sm">${c.videosPerDay}</td></tr>`;
+          <td class="num hide-sm">${c.videosPerDay}</td>
+          <td class="num cv-posted" title="Đã đăng ${c.videoStats.posted} trên tổng ${c.videoStats.total} video (còn ${c.videoStats.fresh} chưa làm, ${c.videoStats.waiting} chờ upload)"><b>${c.videoStats.posted}</b><span>/${c.videoStats.total}</span></td></tr>`;
       }
 
       // Một khối cho mỗi máy (kèm khối "Chưa gán máy"), kênh nằm trong khối của máy chạy nó.
@@ -175,7 +176,7 @@
             ${m ? `<button type="button" class="btn btn-secondary btn-sm" data-gact="add" data-m="${esc(g.key)}">${icon("plus")}Thêm kênh</button><button type="button" class="btn btn-secondary btn-sm" data-gact="import" data-m="${esc(g.key)}" title="Nhập kênh từ file Excel vào máy này">${icon("upload")}Nhập Excel</button>` : ""}</div>
         </div>`;
         const body = !open ? "" : rows.length
-          ? `<div class="table-wrap"><table class="cv-table"><thead><tr><th class="cv-c-sel"></th><th>Kênh</th><th>Bật</th><th>Kiểu render</th><th class="hide-sm">Video/ngày</th></tr></thead><tbody>${rows.map(rowHtml).join("")}</tbody></table></div>`
+          ? `<div class="table-wrap"><table class="cv-table"><thead><tr><th class="cv-c-sel"></th><th>Kênh</th><th>Bật</th><th>Kiểu render</th><th class="hide-sm">Video/ngày</th><th title="Số video đã đăng / tổng số video trong danh sách">Đã đăng</th></tr></thead><tbody>${rows.map(rowHtml).join("")}</tbody></table></div>`
           : `<div class="cv-gempty">${icon("film")}<div><strong>Máy này chưa có kênh nào</strong><span>Bấm “Thêm kênh” hoặc “Nhập Excel” để đưa kênh vào máy này.</span></div></div>`;
         return `<section class="card cv-group${open ? "" : " closed"}${m && !m.online && m.status === "active" ? " off" : ""}" data-m="${esc(g.key)}">${head}${body}</section>`;
       }
@@ -266,7 +267,7 @@
       function renderHead() {
         const c = curChannel(), isNew = st.cur.id === "new";
         const m = c ? st.data.machines.find((x) => x.machine_id === c.machineId) : null;
-        const sub = isNew ? "Cấu hình render và lịch đăng của kênh mới" : [admin ? "@" + c.ownerUsername : "", m ? machineName(m) : "Chưa gán máy"].filter(Boolean).join(" · ");
+        const sub = isNew ? "Cấu hình render và lịch đăng của kênh mới" : [admin ? "@" + c.ownerUsername : "", m ? machineName(m) : "Chưa gán máy", `đã đăng ${c.videoStats.posted}/${c.videoStats.total} video`].filter(Boolean).join(" · ");
         $id("cv-phead").innerHTML = `<div class="cv-ptitle"><strong>${esc(isNew ? "Thêm kênh" : c.name)}</strong><span>${esc(sub)}</span></div>
           <div class="cv-pbtns">${isNew ? "" : `<button type="button" class="btn-icon ok" data-p="clone" title="Nhân bản kênh" aria-label="Nhân bản kênh">${icon("copy")}</button><button type="button" class="btn-icon danger" data-p="del" title="Xóa kênh" aria-label="Xóa kênh">${icon("trash")}</button>`}<button type="button" class="btn-icon" data-p="close" title="Đóng (Esc)" aria-label="Đóng khung chi tiết">${icon("x")}</button></div>`;
       }
@@ -350,6 +351,16 @@
           <ul>${c.warnings.map((x) => `<li><button type="button" data-fix="${esc(x.field)}">${fieldLabel(x.field) ? `<b>${esc(fieldLabel(x.field))}</b>` : ""}${esc(x.message)}<span>Đi tới ô</span></button></li>`).join("")}</ul></div>`;
       }
 
+      // Ngày hết hạn proxy: tự lấy từ nhà cung cấp nếu proxy nằm trong tài khoản đã kết nối; không thì nhập tay (dùng chung cho mọi kênh cùng proxy)
+      function expiryField(c, raw) {
+        if (c && c.proxyExpirySource === "provider") {
+          return `<div class="form-group"><label>Ngày hết hạn proxy</label><div class="cv-expauto">${icon("check")}<span><b>${esc(fmtDate(c.proxyExpiresAt, false))}</b> · tự lấy từ nhà cung cấp proxy (còn ${c.proxyDaysLeft} ngày)</span></div></div>`;
+        }
+        const v = raw.proxyExpiresAt !== undefined ? raw.proxyExpiresAt : (c ? c.proxyExpiryManual : "");
+        return `<div class="form-group"><label for="cvf-proxyExpiresAt">Ngày hết hạn proxy <span class="hint">(nhập tay)</span></label>
+          <input type="date" id="cvf-proxyExpiresAt" data-k="proxyExpiresAt" value="${esc(v || "")}" />
+          <div class="cv-help">Proxy này chưa có trong tài khoản nhà cung cấp đã kết nối nên không tự lấy được hạn. Nhập ngày hết hạn, các kênh dùng chung proxy này sẽ cùng hiện số ngày còn lại.</div></div>`;
+      }
       function proxyBlock(isNew, raw, d) {
         const c = isNew ? null : curChannel();
         const has = !!(c && c.proxyPassSet);
@@ -357,6 +368,7 @@
         return `<div class="cv-proxy">${fieldBox(S.fieldByKey("proxy"), raw.proxy, "cvf-", false)}${info}
           <div class="form-row"><div class="form-group"><label for="cvf-proxyUser">User proxy</label><input type="text" id="cvf-proxyUser" data-k="proxyUser" class="mono" value="${esc(raw.proxyUser || "")}" placeholder="${has ? "Để trống = giữ nguyên" : "Tên đăng nhập proxy"}" autocomplete="off" spellcheck="false" /></div>
             <div class="form-group"><label for="cvf-proxyPass">Mật khẩu proxy</label><input type="password" id="cvf-proxyPass" data-k="proxyPass" class="mono" value="${esc(raw.proxyPass || "")}" placeholder="${has ? "Để trống = giữ nguyên" : "Mật khẩu proxy"}" autocomplete="new-password" spellcheck="false" /></div></div>
+          ${expiryField(c, raw)}
           ${has ? `<label class="cv-chk cv-clearpx"><input type="checkbox" id="cvf-clearProxyAuth" /><span>Xóa user/mật khẩu proxy đã lưu</span></label>` : ""}
           <div class="cv-help">Mật khẩu được mã hóa trên máy chủ và không hiển thị lại. App trên máy chạy kênh sẽ dùng luôn, không phải nhập lại.</div></div>`;
       }
@@ -412,7 +424,7 @@
           e.preventDefault(); sync();
           const out = typed(d.raw);
           // Chỉ gửi tham số của kiểu đang chọn; tham số của kiểu khác giữ nguyên trên server
-          const keepK = new Set([...S.CORE_KEYS, "name", "proxyUser", "proxyPass", ...S.modeFields(d.raw.renderMode).map((f) => f.key)]);
+          const keepK = new Set([...S.CORE_KEYS, "name", "proxyUser", "proxyPass", "proxyExpiresAt", ...S.modeFields(d.raw.renderMode).map((f) => f.key)]);
           for (const k of Object.keys(out)) if (!keepK.has(k)) delete out[k];
           if (d.raw.renderMode !== "composer") delete out.presetName;
           out.machineId = d.machineId || null;
@@ -539,7 +551,7 @@
         function paint() {
           const d = vs.data; if (!d) return;
           const s = d.summary;
-          m.querySelector("#vv-sum").innerHTML = [["Tổng", s.total], ["Chưa làm", s.new], ["Chờ upload", s.todo], ["Đã lên lịch", s.scheduled], ["Lỗi upload", s["upload-error"]], ["Lỗi tải/render", s.failed], ["Bỏ qua", s.skipped]]
+          m.querySelector("#vv-sum").innerHTML = [["Tổng", s.total], ["Chưa làm", s.new], ["Chờ upload", s.todo], ["Đã đăng (lên lịch)", s.scheduled], ["Lỗi upload", s["upload-error"]], ["Lỗi tải/render", s.failed], ["Bỏ qua", s.skipped]]
             .map(([t, n]) => `<span class="vv-pill"><b>${n}</b>${t}</span>`).join("");
           body.innerHTML = d.items.length ? d.items.map((v) => { const [t, cls] = vidState(v); const det = [v.status && v.status !== "done" && v.status !== "đã tải" ? v.status : "", v.uploadStatus].filter(Boolean).join(" · ");
             return `<tr><td class="cv-c-sel"><input type="checkbox" class="vv-sel" data-id="${v.id}"${vs.sel.has(v.id) ? " checked" : ""} aria-label="Chọn video" /></td><td class="vv-url" title="${esc(v.url)}">${esc(v.url)}</td><td><span class="badge plain ${cls}">${t}</span></td><td class="vv-det" title="${esc(det)}">${esc(det)}</td></tr>`; }).join("")
