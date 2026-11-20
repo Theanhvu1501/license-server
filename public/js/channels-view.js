@@ -367,10 +367,10 @@
           <ul>${c.warnings.map((x) => `<li><button type="button" data-fix="${esc(x.field)}">${fieldLabel(x.field) ? `<b>${esc(fieldLabel(x.field))}</b>` : ""}${esc(x.message)}<span>Đi tới ô</span></button></li>`).join("")}</ul></div>`;
       }
 
-      // Proxy nhập MỘT ô như Sheet cũ: ip:port:user:pass. Hạn proxy tự tra từ nhà cung cấp (lần lượt đến khi gặp đúng IP), không nhập tay.
+      // Proxy KHÔNG nhập ở web: app trên máy chạy kênh lấy proxy từ GPM profile rồi gửi lên đúng địa chỉ ip:port (không user/mật khẩu).
+      // Ở đây chỉ hiện địa chỉ đó và hạn proxy tự tra từ nhà cung cấp (lần lượt đến khi gặp đúng IP).
       function proxyBlock(isNew, raw, d) {
         const c = isNew ? null : curChannel();
-        const has = !!(c && c.proxyPassSet);
         const s = c ? c.proxyExpiryState : "none";
         let exp = "";
         if (c && c.proxy) {
@@ -378,11 +378,12 @@
           else exp = `<div class="cv-expwait">${s === "searching" ? icon("refresh") : icon("info")}<span>${s === "searching" ? "Đang hỏi lần lượt các nhà cung cấp proxy để tìm hạn…" : s === "notfound" ? "Không nhà cung cấp nào đã kết nối có IP này. Kiểm tra tab Cấu hình → Nhà cung cấp proxy." : "Chưa tra được hạn proxy."}</span>
             <button type="button" class="btn btn-secondary btn-sm" data-p="px-expiry">${icon("refresh")}Tra lại</button></div>`;
         }
-        return `<div class="cv-proxy"><div class="form-group"><label for="cvf-proxy">Proxy tải</label>
-          <input type="text" id="cvf-proxy" data-k="proxy" class="mono" value="${esc(raw.proxy || "")}" placeholder="${has ? "Đã lưu user/mật khẩu. Để nguyên hoặc dán proxy mới: ip:port:user:pass" : "ip:port:user:pass  (vd 113.160.1.2:1080:user:pass)"}" autocomplete="off" spellcheck="false" />
-          <div class="cv-help">Dán như trong Sheet cũ: <b>ip:port:user:pass</b> (thêm <b>socks5://</b> ở đầu nếu cần). User và mật khẩu được tách ra và lưu mã hóa, không hiển thị lại${has ? `. Đang lưu user <b>${esc(c.proxyUser || "")}</b>` : ""}.</div></div>
-          ${exp}
-          ${has ? `<label class="cv-chk cv-clearpx"><input type="checkbox" id="cvf-clearProxyAuth" /><span>Xóa user/mật khẩu proxy đã lưu</span></label>` : ""}</div>`;
+        if (isNew) return "";
+        const addr = c && c.proxy ? esc(c.proxy) : "";
+        return `<div class="cv-proxy"><div class="form-group"><label>Proxy tải</label>
+          <div class="mono" id="cvf-proxy-view">${addr || '<span class="muted">Chưa có</span>'}</div>
+          <div class="cv-help">${addr ? "Lấy từ GPM Profile của kênh trên máy chạy." : "Kênh chưa có proxy: nhập GPM Profile ID rồi để app trên máy chạy kênh kết nối, app sẽ tự gửi địa chỉ proxy của profile lên đây. Kênh không dùng proxy thì không có hạn."} Web không lưu user hay mật khẩu proxy.</div></div>
+          ${exp}</div>`;
       }
       function formBody(isNew) {
         const d = st.draft, raw = d.raw, mode = raw.renderMode || "topTransparent";
@@ -438,9 +439,9 @@
           // Chỉ gửi tham số của kiểu đang chọn; tham số của kiểu khác giữ nguyên trên server
           const keepK = new Set([...S.CORE_KEYS, "name", ...S.modeFields(d.raw.renderMode).map((f) => f.key)]);
           for (const k of Object.keys(out)) if (!keepK.has(k)) delete out[k];
+          delete out.proxy; // web không sửa proxy: địa chỉ do app gửi lên từ GPM profile
           if (d.raw.renderMode !== "composer") delete out.presetName;
           out.machineId = d.machineId || null;
-          if ($id("cvf-clearProxyAuth")?.checked) out.clearProxyAuth = true;
           { const cur = d.rec && d.rec.proxy; const typedProxy = String(d.raw.proxy || "").trim(); if (!isNew && cur && typedProxy === cur) delete out.proxy; } // không đổi thì không gửi
           const btn = $id("cv-save"); busyBtn(btn, true, "Đang lưu…");
           try {
@@ -716,13 +717,13 @@
         function pickSheet(name) {
           const ws = imp.wb.Sheets[name];
           const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false, blankrows: true });
-          const san = S.sanitizeRows(rows, { keepProxyAuth: true }); // giữ user/mật khẩu proxy để máy chủ mã hóa; cột tài khoản (tk) vẫn bị bỏ
+          const san = S.sanitizeRows(rows); // cắt cột tài khoản (tk) và user/mật khẩu proxy ngay trên máy bạn
           imp.rows = san.ok ? san.rows : null; imp.firstRowNo = san.firstRowNo || 1; imp.sanitized = san; invalidate();
           if (!san.ok) return setResult(`<div class="cv-note err">${icon("alert")}<span>Tab “${esc(name)}” không có cột “Tên kênh”. Chọn tab khác.</span></div>`);
           const r = S.rowsToInputs(san.rows, san.firstRowNo);
           const notes = [];
           if (san.dropped.length) notes.push(`Bỏ cột chứa tài khoản: ${san.dropped.map(esc).join(", ")}`);
-          if (san.proxyStripped) notes.push(`Tìm thấy user/mật khẩu proxy ở ${san.proxyStripped} dòng: sẽ được lưu mã hóa trên máy chủ`);
+          if (san.proxyStripped) notes.push(`Tìm thấy user/mật khẩu proxy ở ${san.proxyStripped} dòng: đã bỏ, web chỉ lưu địa chỉ proxy`);
           if (san.proxyUnreadable) notes.push(`${san.proxyUnreadable} proxy không đọc được nên để trống`);
           const ign = r.header.ignored.filter((x) => x.kind !== "secret");
           setResult(`<div class="cv-found"><strong>${r.items.length} kênh</strong> trong tab “${esc(name)}” · nhận ${r.header.mapped.length} cột

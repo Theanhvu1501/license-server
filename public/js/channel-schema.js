@@ -44,7 +44,7 @@
     F("channelUrl", "Link kênh", "text", { section: "core", max: 300, aliases: ["link kênh", "url kênh"], placeholder: "https://www.youtube.com/channel/UC..." }),
     F("postTimes", "Giờ đăng", "times", { section: "core", aliases: ["giờ đăng", "lịch đăng", "post times", "giờ post"], help: "Các khung giờ đăng trong ngày (giờ máy)." }),
     F("gpmProfileId", "GPM Profile ID", "gpm", { section: "core", aliases: ["gpm profile id", "gpm", "profile gpm"], help: "Profile GPM đã đăng nhập kênh này." }),
-    F("proxy", "Proxy tải", "proxy", { section: "core", aliases: ["proxy tải", "proxy"], help: "Nhập như Sheet cũ: ip:port:user:pass (hoặc socks5://ip:port:user:pass). User và mật khẩu được tách ra và lưu mã hóa.", placeholder: "113.160.1.2:1080:user:pass" }),
+    F("proxy", "Proxy tải", "proxy", { section: "core", aliases: ["proxy tải", "proxy"], help: "Chỉ lưu địa chỉ ip:port để tra hạn proxy. Thường không cần nhập: app tự điền khi bạn chọn GPM Profile. User và mật khẩu proxy nằm trong GPM trên máy, không lưu ở web.", placeholder: "socks5://113.160.1.2:1080" }),
     F("monetized", "Kênh BKT", "bool", { section: "core", aliases: ["kênh bkt", "bkt", "bật kiếm tiền", "đã bật kiếm tiền", "kiếm tiền", "monetized"], help: "Kênh đã bật kiếm tiền: hộp thoại upload có thêm bước." }),
     F("presetName", "Preset", "text", { section: "core", max: 80, aliases: ["preset", "bố cục"], modes: ["composer"], placeholder: "Tên preset trong tab Composer" }),
 
@@ -242,7 +242,7 @@
       case "proxy": {
         const p = splitProxy(raw);
         if (!p) return { error: "không đọc được (dạng socks5://host:port)" };
-        return p.hasAuth ? { value: p.url, note: "user/mật khẩu proxy được tách riêng và lưu mã hóa" } : { value: p.url };
+        return p.hasAuth ? { value: p.url, note: "đã bỏ user/mật khẩu proxy, web chỉ lưu địa chỉ" } : { value: p.url };
       }
       case "path": case "text": {
         const v = String(raw).trim();
@@ -364,8 +364,7 @@
         if (!p) { row[proxyCol] = ""; unreadable++; }
         else {
           if (p.hasAuth && p.user) { stripped++; auth.set(out.length, { user: p.user, pass: p.pass }); }
-          // keepProxyAuth: giữ nguyên chuỗi gốc (có user/mật khẩu) để gửi lên server; server tách và mã hóa
-          row[proxyCol] = opts.keepProxyAuth ? row[proxyCol].trim() : p.url;
+          row[proxyCol] = p.url; // luôn cắt user/mật khẩu ngay trên máy người dùng, không gửi lên server
         }
       }
       while (row.length && row[row.length - 1].trim() === "") row.pop();
