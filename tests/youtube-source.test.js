@@ -134,3 +134,54 @@ test("testKey: key đúng -> true; key sai -> ném lỗi 'key'", async () => {
   assert.equal(await YT.testKey({ key: KEY, fetchImpl: fakeYoutube().fetchImpl }), true);
   await assert.rejects(() => YT.testKey({ key: "AIzaSy" + "z".repeat(33), fetchImpl: fakeYoutube().fetchImpl }), (e) => e.code === "key");
 });
+
+// ---------------- fetchChannelStats ----------------
+const UC1 = "UCk1GqpDKtoFGB2P13yCHyYQ", UC2 = "UCCg8sERK32f7aY4O6X8gMew", UC3 = "UCcf8q-Ariswxaj4309J08fQ";
+function statsFetch({ items = {}, handles = {}, fail = null } = {}) {
+  const calls = [];
+  const fn = async (url) => {
+    const u = new URL(String(url)); calls.push(u);
+    if (fail) return { ok: false, status: fail.status, json: async () => ({ error: { message: fail.message, errors: [{ reason: fail.reason }] } }) };
+    const ids = (u.searchParams.get("id") || "").split(",").filter(Boolean), handle = u.searchParams.get("forHandle");
+    const found = handle ? (handles[handle] ? [handles[handle]] : []) : ids.map((i) => items[i]).filter(Boolean);
+    return { ok: true, status: 200, json: async () => ({ items: found }) };
+  };
+  fn.calls = calls; return fn;
+}
+const chan = (id, subs, views, videos, hidden = false) => ({ id, statistics: { subscriberCount: String(subs), viewCount: String(views), videoCount: String(videos), hiddenSubscriberCount: hidden } });
+
+test("fetchChannelStats: gộp các UC… vào một lần gọi, handle gọi lẻ, trả đúng thứ tự đầu vào", async () => {
+  const f = statsFetch({ items: { [UC1]: chan(UC1, 100, 5000, 10), [UC2]: chan(UC2, 7, 80, 3) }, handles: { "@abc": chan("UCxxxxxxxxxxxxxxxxxxxxxx", 9, 90, 1) } });
+  const out = await YT.fetchChannelStats({ key: "K", refs: ["@abc", `https://www.youtube.com/channel/${UC1}/`, UC2], fetchImpl: f });
+  assert.deepEqual(out.map((o) => [o.subscribers, o.views, o.videoCount]), [[9, 90, 1], [100, 5000, 10], [7, 80, 3]]);
+  assert.equal(f.calls.filter((u) => u.searchParams.get("id")).length, 1, "hai UC gộp một lần gọi");
+  assert.equal(f.calls.filter((u) => u.searchParams.get("forHandle")).length, 1);
+});
+
+test("fetchChannelStats: ref hỏng hoặc không tồn tại không kéo sập các ref còn lại", async () => {
+  const f = statsFetch({ items: { [UC1]: chan(UC1, 1, 2, 3) } });
+  const out = await YT.fetchChannelStats({ key: "K", refs: ["kênh của tôi", UC1, UC3, "@khong-ton-tai"], fetchImpl: f });
+  assert.equal(out[0].error, "Link kênh không hợp lệ");
+  assert.equal(out[1].views, 2);
+  assert.equal(out[2].error, "Không tìm thấy kênh");
+  assert.equal(out[3].error, "Không tìm thấy kênh");
+});
+
+test("fetchChannelStats: kênh ẩn sub trả subscribers null và hidden true", async () => {
+  const f = statsFetch({ items: { [UC1]: chan(UC1, 0, 999, 4, true) } });
+  const [s] = await YT.fetchChannelStats({ key: "K", refs: [UC1], fetchImpl: f });
+  assert.equal(s.subscribers, null); assert.equal(s.hidden, true); assert.equal(s.views, 999);
+});
+
+test("fetchChannelStats: key bị từ chối / hết quota ném lỗi ngay (dùng chung cho mọi kênh), không trả 15 lỗi giống nhau", async () => {
+  await assert.rejects(() => YT.fetchChannelStats({ key: "K", refs: [UC1, UC2], fetchImpl: statsFetch({ fail: { status: 403, reason: "forbidden", message: "Permission denied on the service." } }) }), (e) => e.code === "forbidden" && e.status === 403);
+  await assert.rejects(() => YT.fetchChannelStats({ key: "K", refs: [UC1], fetchImpl: statsFetch({ fail: { status: 403, reason: "quotaExceeded", message: "q" } }) }), (e) => e.code === "quota" && e.status === 429);
+  await assert.rejects(() => YT.fetchChannelStats({ key: "K", refs: ["@a"], fetchImpl: statsFetch({ fail: { status: 400, reason: "keyInvalid", message: "API key not valid" } }) }), (e) => e.code === "key");
+});
+
+test("fetchChannelStats: danh sách rỗng không gọi mạng; lỗi từ Google có chứa key thì key bị che", async () => {
+  const f = statsFetch();
+  assert.deepEqual(await YT.fetchChannelStats({ key: "K", refs: [], fetchImpl: f }), []);
+  assert.equal(f.calls.length, 0);
+  await assert.rejects(() => YT.fetchChannelStats({ key: "SECRETKEY123", refs: [UC1], fetchImpl: statsFetch({ fail: { status: 403, reason: "forbidden", message: "bad key=SECRETKEY123" } }) }), (e) => !/SECRETKEY123/.test(e.message));
+});

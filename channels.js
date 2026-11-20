@@ -680,6 +680,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const bad = await guardAdd(ch.id, p.items.length); if (bad) return res.status(400).json({ message: bad });
     const added = await insertVideos(ch.id, p.items);
     await audit(req, "videos-import", ch.user_id, ch.name, "Nhập " + added + " video từ file" + (p.items.length - added ? " (" + (p.items.length - added) + " đã có)" : ""));
+    notify(ch.user_id, ch.machine_id);
     res.json({ added, existing: p.items.length - added, duplicateInList: p.dup, invalid: p.invalid });
   }, { lock: true }));
 
@@ -911,7 +912,64 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       for (let i = 0; i < fresh.length; i += 2000) await insertVideos(ch.id, fresh.slice(i, i + 2000).map((url) => ({ url, b: "", c: "" })));
     }
     await audit(req, "videos-source", ch.user_id, ch.name, "Lấy URL từ " + ch.source_handle + ": thêm " + fresh.length + ", đã có " + (videos.length - fresh.length));
+    notify(ch.user_id, ch.machine_id);
     res.json({ added: fresh.length, skipped: videos.length - fresh.length, total: videos.length, });
+  }, { lock: true }));
+
+  // ---- app: dùng CHUNG key YouTube trên server (key không bao giờ rời server, app không còn giữ key riêng)
+  // Lỗi của YouTube/key được dịch sang thông báo tiếng Việt kèm mã (no-key, key, quota, forbidden...) để app hiện đúng nguyên nhân.
+  // Lỗi do YouTube/key dùng mã 424 (Failed Dependency), KHÔNG dùng 401/403/429/5xx: app coi 401/403 là "phiên đăng nhập hết hạn"
+  // và 429/5xx là "server bận, thử lại", sẽ hiện sai nguyên nhân. Nguyên nhân thật nằm ở body: { message, code, status }.
+  const ytFail = (res, e) => {
+    if (e instanceof YT.YtError) return res.status(424).json({ message: e.message, code: e.code, ytStatus: e.status });
+    throw e;
+  };
+  const NO_KEY = { message: "Hệ thống chưa có API key YouTube. Quản trị viên cần thêm ở tab Cấu hình → API key YouTube.", code: "no-key" };
+
+  // Số liệu YouTube (sub, view, số video) của các kênh thuộc máy này, dựa vào "Link kênh" của từng kênh.
+  app.get("/api/app/youtube-stats", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const key = await loadKey();
+    if (!key) return res.status(424).json(NO_KEY);
+    const rows = await all("SELECT id, name, channel_url FROM channel_configs WHERE user_id = ? AND machine_id = ? ORDER BY name COLLATE NOCASE", [a.user.id, a.machine.machine_id]);
+    const withUrl = rows.filter((r) => String(r.channel_url || "").trim());
+    let stats = [];
+    try { stats = withUrl.length ? await YT.fetchChannelStats({ key, refs: withUrl.map((r) => r.channel_url), fetchImpl }) : []; }
+    catch (e) { return ytFail(res, e); }
+    const byId = new Map(withUrl.map((r, i) => [r.id, stats[i]]));
+    res.json({
+      updatedAt: nowIso(),
+      rows: rows.map((r) => {
+        const s = byId.get(r.id);
+        if (!s) return { id: r.id, name: r.name, noUrl: true };
+        if (s.error) return { id: r.id, name: r.name, error: s.error };
+        return { id: r.id, name: r.name, subscribers: s.subscribers, views: s.views, videoCount: s.videoCount, hidden: s.hidden };
+      }),
+    });
+  }));
+
+  // Lấy URL từ kênh nguồn cho một kênh của máy này (nút "Lấy URL nguồn" trong app). Cùng quy tắc với bản web.
+  app.post("/api/app/channels/:id/source-urls", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const ch = await get("SELECT * FROM channel_configs WHERE id = ? AND user_id = ? AND machine_id = ?", [toId(req.params.id), a.user.id, a.machine.machine_id]);
+    if (!ch) return res.status(404).json({ message: "Kênh không thuộc máy này" });
+    if (ch.video_source === "local") return res.status(400).json({ message: "Kênh này dùng video có sẵn trên máy, không lấy URL từ YouTube." });
+    if (!String(ch.source_handle || "").trim()) return res.status(400).json({ message: "Kênh chưa điền “Nguồn kênh chính” (@handle của kênh nguồn)." });
+    const sortBy = req.body?.sortBy === "newest" ? "newest" : "views";
+    const key = await loadKey();
+    if (!key) return res.status(424).json(NO_KEY);
+    let videos;
+    try { videos = await YT.fetchSourceVideos({ key, handle: ch.source_handle, sortBy, fetchImpl }); }
+    catch (e) { return ytFail(res, e); }
+    const existing = (await all("SELECT url FROM channel_videos WHERE channel_id = ?", [ch.id])).map((r) => r.url);
+    const fresh = YT.pickNewUrls(existing, videos.map((v) => v.url));
+    if (fresh.length) {
+      const bad = await guardAdd(ch.id, fresh.length); if (bad) return res.status(400).json({ message: bad });
+      for (let i = 0; i < fresh.length; i += 2000) await insertVideos(ch.id, fresh.slice(i, i + 2000).map((url) => ({ url, b: "", c: "" })));
+    }
+    await audit({ user: { id: a.user.id, username: `${a.user.username} (app)` } }, "videos-source", ch.user_id, ch.name, "Lấy URL từ " + ch.source_handle + ": thêm " + fresh.length + ", đã có " + (videos.length - fresh.length));
+    notify(ch.user_id, ch.machine_id);
+    res.json({ added: fresh.length, skipped: videos.length - fresh.length, total: videos.length });
   }, { lock: true }));
 
   return { initDb, MAX_PER_USER, refreshExpiries };

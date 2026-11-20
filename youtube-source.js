@@ -113,10 +113,53 @@ async function fetchSourceVideos({ key, handle, minSeconds = 600, sortBy = "view
   return out;
 }
 
+const MAX_IDS_PER_CALL = 50;
+
+/**
+ * Số liệu (sub, view, số video) của nhiều kênh. Mỗi ref là "@handle", link kênh hoặc "UC…".
+ * Trả theo ĐÚNG THỨ TỰ đầu vào: [{ ref, subscribers, views, videoCount, hidden }] hoặc { ref, error } cho ref hỏng.
+ * Một ref hỏng hay một lô bị lỗi KHÔNG kéo sập các ref còn lại (trừ lỗi key/quota: dùng chung cho mọi ref nên ném lỗi luôn).
+ */
+async function fetchChannelStats({ key, refs, fetchImpl = fetch }) {
+  const list = (refs || []).map((ref) => ({ ref, parsed: parseChannelRef(ref) }));
+  const result = new Map();
+  const toStats = (ref, item) => {
+    const st = item.statistics || {}, hidden = !!st.hiddenSubscriberCount;
+    return { ref, channelId: item.id, subscribers: hidden ? null : Number(st.subscriberCount || 0), views: Number(st.viewCount || 0), videoCount: Number(st.videoCount || 0), hidden };
+  };
+  const fatal = (e) => e instanceof YtError && (e.code === "key" || e.code === "quota" || e.code === "forbidden");
+  for (const x of list) if (!x.parsed) result.set(x.ref, { ref: x.ref, error: "Link kênh không hợp lệ" });
+
+  const ids = list.filter((x) => x.parsed?.type === "id");
+  for (let i = 0; i < ids.length; i += MAX_IDS_PER_CALL) {
+    const batch = ids.slice(i, i + MAX_IDS_PER_CALL);
+    try {
+      const data = await call("channels", { part: "statistics", id: batch.map((b) => b.parsed.value), maxResults: MAX_IDS_PER_CALL }, key, fetchImpl);
+      const byId = new Map((data.items || []).map((it) => [it.id, it]));
+      for (const b of batch) { const it = byId.get(b.parsed.value); result.set(b.ref, it ? toStats(b.ref, it) : { ref: b.ref, error: "Không tìm thấy kênh" }); }
+    } catch (e) {
+      if (fatal(e)) throw e;
+      for (const b of batch) result.set(b.ref, { ref: b.ref, error: e.message });
+    }
+  }
+  // forHandle chỉ nhận một handle mỗi lần gọi: không gộp lô được
+  for (const h of list.filter((x) => x.parsed?.type === "handle")) {
+    try {
+      const data = await call("channels", { part: "statistics", forHandle: h.parsed.value }, key, fetchImpl);
+      const it = (data.items || [])[0];
+      result.set(h.ref, it ? toStats(h.ref, it) : { ref: h.ref, error: "Không tìm thấy kênh" });
+    } catch (e) {
+      if (fatal(e)) throw e;
+      result.set(h.ref, { ref: h.ref, error: e.message });
+    }
+  }
+  return list.map((x) => result.get(x.ref));
+}
+
 /** Thử key bằng một lời gọi rẻ nhất (1 đơn vị quota). */
 async function testKey({ key, fetchImpl = fetch }) {
   await call("channels", { part: "id", forHandle: "@YouTube" }, key, fetchImpl);
   return true;
 }
 
-module.exports = { YtError, parseChannelRef, videoIdOf, pickNewUrls, parseDuration, validKey, fetchSourceVideos, testKey, scrub };
+module.exports = { YtError, parseChannelRef, videoIdOf, pickNewUrls, parseDuration, validKey, fetchSourceVideos, fetchChannelStats, testKey, scrub };
