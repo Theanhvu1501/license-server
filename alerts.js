@@ -36,8 +36,10 @@ const SEV_RANK = { error: 0, warning: 1, info: 2 };
  *   channels: [{ machine_id, name, enabled, upload_enabled, has_gpm, post_times, videos_per_day,
  *                available, urls_total, upload_error, upload_waiting, scheduled_until }]
  *   proxies:  [{ id, machine_id, proxy_key, label, expires_at, alive, last_error, in_use }]
+ *   batches:  [{ id, machine_id, name, warn_days, cycle_days, last_render_at, channels: [{ gpm_profile_id, name, scheduled_until }] }]
+ *             (mẻ làm theo mẻ: ngưỡng báo nằm ở từng mẻ, không dùng cài đặt chung)
  */
-function computeAlerts({ machines, channels, proxies, now = new Date(), options = {} }) {
+function computeAlerts({ machines, channels, proxies, batches = [], now = new Date(), options = {} }) {
   const o = { ...DEFAULTS, ...options };
   const out = [];
   const byMachine = new Map(machines.map((m) => [m.machine_id, m]));
@@ -111,6 +113,36 @@ function computeAlerts({ machines, channels, proxies, now = new Date(), options 
           out.push({ ...base, id: `schedule_low:${c.machine_id}:${c.name}`, type: "schedule_low", severity: "warning", title: "Kênh sắp hết lịch đăng", detail: `Lịch đã đặt chỉ còn kéo dài khoảng ${hrLeft < 24 ? hrLeft + " giờ" : Math.round(daysLeft) + " ngày"} nữa.` });
         }
       }
+    }
+  }
+
+  // ---- Mẻ: (1) kênh trong mẻ sắp/đã hết lịch  (2) mẻ tới hạn render vòng mới
+  for (const b of Array.isArray(batches) ? batches : []) {
+    if (!b || typeof b !== "object") continue;
+    const warn = Number.isFinite(Number(b.warn_days)) ? Math.max(0, Number(b.warn_days)) : o.scheduleWarnDays;
+    const bn = String(b.name || "Mẻ");
+    const base = { machineId: b.machine_id, machineName: mName(b.machine_id) };
+
+    for (const c of Array.isArray(b.channels) ? b.channels : []) {
+      if (!c) continue;
+      const t = Date.parse(c.scheduled_until);
+      if (!Number.isFinite(t)) continue; // chưa từng lên lịch thì không phải "hết lịch"
+      const left = (t - now.getTime()) / DAY_MS;
+      const id = `batch_schedule:${b.id}:${c.gpm_profile_id}`, ch = c.name || c.gpm_profile_id;
+      if (left <= 0) out.push({ ...base, id, type: "schedule_low", severity: "error", channel: ch, title: "Kênh hết lịch đăng", detail: `Kênh trong mẻ “${bn}” đã hết lịch đăng. Cần lên lịch mẻ tiếp.` });
+      else if (left <= warn) {
+        const hrs = Math.max(1, Math.round(left * 24));
+        out.push({ ...base, id, type: "schedule_low", severity: "warning", channel: ch, title: "Kênh sắp hết lịch đăng", detail: `Kênh trong mẻ “${bn}” chỉ còn lịch đăng khoảng ${hrs < 24 ? hrs + " giờ" : Math.round(left) + " ngày"} nữa.` });
+      }
+    }
+
+    const lr = Date.parse(b.last_render_at);
+    if (Number.isFinite(lr)) {
+      const cycle = Math.max(1, Number(b.cycle_days) || 1);
+      const left = (lr + cycle * DAY_MS - now.getTime()) / DAY_MS;
+      const id = `batch_render_due:${b.id}`;
+      if (left <= 0) out.push({ ...base, id, type: "batch_render_due", severity: "error", title: "Mẻ đã tới hạn render vòng mới", detail: `Mẻ “${bn}” render lần cuối cách đây hơn ${cycle} ngày (chu kỳ của mẻ).` });
+      else if (left <= warn) out.push({ ...base, id, type: "batch_render_due", severity: "warning", title: "Mẻ sắp tới hạn render vòng mới", detail: `Mẻ “${bn}” còn khoảng ${Math.max(1, Math.round(left * 24)) < 24 ? Math.max(1, Math.round(left * 24)) + " giờ" : Math.round(left) + " ngày"} là tới hạn render vòng mới.` });
     }
   }
 

@@ -187,3 +187,48 @@ test("văn bản thuần: tên kênh có HTML/Markdown được giữ nguyên, k
 test("có publicUrl thì thêm liên kết ở cuối", () => {
   assert.match(E.formatMessage({ items: [item()], publicUrl: "https://vm.example.com" }).text, /Xem chi tiết: https:\/\/vm\.example\.com$/);
 });
+
+// ---- Cảnh báo của MẺ đi qua engine Telegram bằng đúng dữ liệu computeAlerts sinh ra (không dùng cảnh báo giả)
+const { computeAlerts } = require("../alerts.js");
+const NOWD = new Date(2026, 5, 15, 12, 0, 0);
+const batchAlerts = (leftDays, extra = {}) => computeAlerts({
+  machines: [{ machine_id: "M1", note: "PC-Son", status: "active", last_seen_at: NOWD.toISOString(), last_snapshot_at: NOWD.toISOString() }], channels: [], proxies: [], now: NOWD,
+  batches: [{ id: 3, machine_id: "M1", name: "Lofi đợt 1", warn_days: 1, cycle_days: 19, last_render_at: null, channels: [{ gpm_profile_id: "P1", name: "LOFI_01", scheduled_until: new Date(NOWD.getTime() + leftDays * 86400000).toISOString() }], ...extra }],
+});
+
+test("mẻ: kênh sắp hết lịch được gửi Telegram sau debounce, kèm tên kênh, mẻ và máy; không gửi lặp ở lượt kế", () => {
+  const al = batchAlerts(0.5);
+  assert.equal(al.length, 1);
+  let r = step([], al, T0); assert.equal(r.sent.length, 0, "lượt đầu chỉ ghi nhận");
+  r = step(r.states, al, T0 + 60_000); assert.deepEqual(r.sent.map((x) => x.kind), ["new"]);
+  const text = E.formatMessage({ items: r.sent }).text;
+  assert.match(text, /LOFI_01/); assert.match(text, /PC-Son/); assert.match(text, /Lofi đợt 1/);
+  r = step(r.states, al, T0 + 120_000); assert.equal(r.sent.length, 0, "đã gửi rồi thì không gửi lại ngay");
+});
+
+test("mẻ: từ 'sắp hết lịch' lên 'đã hết lịch' thì gửi NGAY (escalated) dù đang trong thời gian chờ nhắc lại", () => {
+  let r = step([], batchAlerts(0.5), T0); r = step(r.states, batchAlerts(0.5), T0 + 60_000); assert.equal(r.sent.length, 1);
+  r = step(r.states, batchAlerts(-0.1), T0 + 2 * H);
+  assert.deepEqual(r.sent.map((x) => x.kind), ["escalated"]);
+  assert.equal(r.sent[0].alert.severity, "error");
+});
+
+test("mẻ: lên lịch mẻ mới (cảnh báo biến mất) rồi hết lại sau cooldown thì được báo lại; chưa quá cooldown thì chưa", () => {
+  let r = step([], batchAlerts(0.5), T0); r = step(r.states, batchAlerts(0.5), T0 + 60_000); assert.equal(r.sent.length, 1);
+  r = step(r.states, batchAlerts(10), T0 + 10 * 60_000);          // đã lên lịch tiếp: cảnh báo hết
+  assert.equal(r.sent.length, 0);
+  r = step(r.states, batchAlerts(0.5), T0 + 20 * 60_000); r = step(r.states, batchAlerts(0.5), T0 + 25 * 60_000);
+  assert.equal(r.sent.length, 0, "mới 25 phút kể từ lần gửi, chưa hết cooldown 1 giờ");
+  r = step(r.states, batchAlerts(10), T0 + 30 * 60_000);
+  r = step(r.states, batchAlerts(0.5), T0 + 2 * H); r = step(r.states, batchAlerts(0.5), T0 + 2 * H + 60_000);
+  assert.equal(r.sent.length, 1, "quá cooldown thì báo lại");
+});
+
+test("mẻ: người chỉ muốn nhận mức 'error' không bị làm phiền bởi cảnh báo 'sắp hết lịch'", () => {
+  const only = { minSeverity: "error", remindHours: 12 };
+  let r = step([], batchAlerts(0.5), T0, only); r = step(r.states, batchAlerts(0.5), T0 + 60_000, only);
+  assert.equal(r.sent.length, 0);
+  r = step(r.states, batchAlerts(-1), T0 + 2 * H, only);
+  assert.equal(r.sent.length, 1, "hết lịch hẳn (error) thì báo ngay lượt đầu thấy mức error");
+  r = step(r.states, batchAlerts(-1), T0 + 2 * H + 60_000, only); assert.equal(r.sent.length, 0, "không gửi lặp");
+});

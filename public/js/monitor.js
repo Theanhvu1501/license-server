@@ -20,7 +20,7 @@
   const daysLabel = (c) => (c.days_left === null || c.days_left === undefined || c.urls_total === null ? "—" : `${c.days_left} ngày`);
   const daysCls = (c) => (c.days_left === null || c.days_left === undefined || c.urls_total === null ? "" : c.days_left <= 0 ? "err" : c.days_left < 3 ? "warn" : "ok");
   const sevRank = { error: 0, warning: 1, info: 2 };
-  const ALERT_NAMES = { machine_offline: "Offline", proxy_expired: "Proxy hết hạn", proxy_expiring: "Proxy sắp hết hạn", proxy_dead: "Proxy chết", upload_error: "Upload lỗi", upload_waiting: "Chờ upload", low_videos: "Ít video", schedule_low: "Ít lịch" };
+  const ALERT_NAMES = { machine_offline: "Offline", proxy_expired: "Proxy hết hạn", proxy_expiring: "Proxy sắp hết hạn", proxy_dead: "Proxy chết", upload_error: "Upload lỗi", upload_waiting: "Chờ upload", low_videos: "Ít video", schedule_low: "Ít lịch", batch_render_due: "Tới hạn render" };
   const alertName = (t) => ALERT_NAMES[t] || t;
   const LEVEL_ICON = { error: "alert", warning: "alert", success: "checkCircle", info: "activity" };
 

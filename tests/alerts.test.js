@@ -95,3 +95,59 @@ test("cảnh báo proxy hiện địa chỉ ip:port thật, không hiện mã b�
   const c = run({ proxies: [{ ...p, host_port: null }] })[0];
   assert.match(c.detail, /a1b2c3d4e5f60718/, "thiếu địa chỉ thì vẫn có gì đó để nhận diện");
 });
+
+// ---- Mẻ (làm theo mẻ): kênh trong mẻ sắp hết lịch, và mẻ tới hạn render vòng mới
+const batch = (o = {}) => ({ id: 7, machine_id: "M1", name: "Mẻ A", warn_days: 1, cycle_days: 19, last_render_at: null, channels: [], ...o });
+const bch = (o = {}) => ({ gpm_profile_id: "P1", name: "KenhA", scheduled_until: null, ...o });
+const inDays = (d) => new Date(NOW.getTime() + d * 86400000).toISOString();
+const runB = (batches, o = {}) => computeAlerts({ machines: [machine()], channels: [], proxies: [], batches, now: NOW, ...o });
+
+test("mẻ: kênh còn lịch xa thì im; chưa có lịch thì im (chưa từng lên lịch thì không phải 'hết lịch')", () => {
+  assert.deepEqual(runB([batch({ channels: [bch({ scheduled_until: inDays(5) })] })]), []);
+  assert.deepEqual(runB([batch({ channels: [bch({ scheduled_until: null })] })]), []);
+});
+
+test("mẻ: kênh còn <= ngưỡng của MẺ thì warning, đã hết thì error; ngưỡng đọc từ mẻ chứ không phải cài đặt chung", () => {
+  const a = runB([batch({ warn_days: 2, channels: [bch({ scheduled_until: inDays(1.5) })] })]);
+  assert.deepEqual(a.map((x) => [x.type, x.severity]), [["schedule_low", "warning"]]);
+  assert.deepEqual(runB([batch({ warn_days: 2, channels: [bch({ scheduled_until: inDays(2.5) })] })]), [], "còn 2.5 ngày, ngưỡng 2 thì chưa báo");
+  assert.deepEqual(runB([batch({ channels: [bch({ scheduled_until: inDays(-0.5) })] })]).map((x) => [x.type, x.severity]), [["schedule_low", "error"]]);
+  assert.deepEqual(runB([batch({ warn_days: 0, channels: [bch({ scheduled_until: inDays(0.2) })] })]), [], "ngưỡng 0 chỉ báo khi đã hết");
+});
+
+test("mẻ: cảnh báo nêu rõ tên kênh, tên mẻ, tên máy và còn bao lâu; id ổn định theo mẻ + profile", () => {
+  const [x] = runB([batch({ channels: [bch({ scheduled_until: inDays(0.5) })] })]);
+  assert.equal(x.channel, "KenhA"); assert.equal(x.machineId, "M1"); assert.equal(x.machineName, "PC1");
+  assert.match(x.detail, /Mẻ A/); assert.match(x.detail, /giờ|ngày/);
+  assert.equal(x.id, "batch_schedule:7:P1");
+  const [y] = runB([batch({ channels: [bch({ scheduled_until: inDays(0.5) })] })]);
+  assert.equal(y.id, x.id, "cùng dữ liệu thì cùng id để Telegram không gửi lặp");
+});
+
+test("mẻ: nhiều kênh nhiều mẻ cho nhiều cảnh báo riêng; sắp xếp error trước warning", () => {
+  const a = runB([batch({ id: 1, channels: [bch({ gpm_profile_id: "P1", name: "K1", scheduled_until: inDays(0.4) }), bch({ gpm_profile_id: "P2", name: "K2", scheduled_until: inDays(-1) })] }),
+    batch({ id: 2, name: "Mẻ B", channels: [bch({ gpm_profile_id: "P3", name: "K3", scheduled_until: inDays(0.3) })] })]);
+  assert.deepEqual(a.map((x) => x.channel + ":" + x.severity), ["K2:error", "K1:warning", "K3:warning"].sort((p, q) => (p.endsWith("error") ? -1 : q.endsWith("error") ? 1 : 0)));
+  assert.equal(new Set(a.map((x) => x.id)).size, 3);
+});
+
+test("mẻ: hạn render vòng mới — chưa render lần nào thì im; còn xa im; sắp tới hạn warning; quá hạn error", () => {
+  const due = (lastDays, cycle, warn = 1) => runB([batch({ cycle_days: cycle, warn_days: warn, last_render_at: inDays(-lastDays) })]).filter((x) => x.type === "batch_render_due");
+  assert.deepEqual(runB([batch({ last_render_at: null })]), []);
+  assert.deepEqual(due(5, 19), []);
+  assert.deepEqual(due(18.2, 19).map((x) => x.severity), ["warning"], "còn ~0.8 ngày, ngưỡng 1");
+  assert.deepEqual(due(20, 19).map((x) => x.severity), ["error"], "quá hạn");
+  const [x] = due(20, 19); assert.equal(x.id, "batch_render_due:7"); assert.match(x.title, /render/i); assert.match(x.detail, /Mẻ A/);
+});
+
+test("mẻ: dữ liệu rác không làm hỏng và không sinh cảnh báo giả", () => {
+  for (const bad of [undefined, null, [], [null], [{}], [batch({ channels: null })], [batch({ channels: [bch({ scheduled_until: "rác" })] })], [batch({ last_render_at: "rác" })]]) {
+    assert.deepEqual(runB(bad), []);
+  }
+  assert.deepEqual(computeAlerts({ machines: [machine()], channels: [], proxies: [], now: NOW }), [], "không truyền batches vẫn chạy như cũ");
+});
+
+test("mẻ: máy không còn trong danh sách thì dùng mã máy làm tên, không ném lỗi", () => {
+  const [x] = runB([batch({ machine_id: "KHAC", channels: [bch({ scheduled_until: inDays(0.5) })] })]);
+  assert.equal(x.machineName, "KHAC");
+});

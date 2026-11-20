@@ -512,8 +512,19 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
     const warnDaysRow = await get("SELECT value FROM meta WHERE key = 'scheduleWarnDays'");
     const scheduleWarnDays = warnDaysRow?.value ? Number(warnDaysRow.value) : undefined;
     const alertOptions = Number.isFinite(scheduleWarnDays) && scheduleWarnDays >= 0 ? { scheduleWarnDays } : {};
-    const alerts = computeAlerts({ machines, channels, proxies, options: alertOptions });
-    return { machines, channels, proxies, alerts };
+    let batches = [];
+    try {
+      const rows = await all(
+        `SELECT p.id, p.machine_id, p.name, p.warn_days, p.cycle_days, p.last_render_at FROM projects p JOIN machines m ON m.machine_id = p.machine_id WHERE ${w}${mw}`, [...p, ...mp]);
+      if (rows.length) {
+        const chs = await all(`SELECT project_id, gpm_profile_id, name, scheduled_until FROM project_channels WHERE project_id IN (${rows.map(() => "?").join(",")})`, rows.map((r) => r.id));
+        const by = new Map();
+        for (const c of chs) { if (!by.has(c.project_id)) by.set(c.project_id, []); by.get(c.project_id).push(c); }
+        batches = rows.map((r) => ({ ...r, channels: by.get(r.id) || [] }));
+      }
+    } catch { /* chưa có bảng mẻ: bỏ qua */ }
+    const alerts = computeAlerts({ machines, channels, proxies, batches, options: alertOptions });
+    return { machines, channels, proxies, batches, alerts };
   }
 
   // Tiến trình của các máy trong phạm vi. `live` = đang thật sự chạy (máy online + có cập nhật gần đây).
