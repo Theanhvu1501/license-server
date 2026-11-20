@@ -26,7 +26,7 @@ const iso = (ms) => new Date(ms).toISOString();
 const newCode = () => Array.from(crypto.randomBytes(8), (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
 const scrubToken = (s, token) => String(s ?? "").split(token || "\u0001\u0001").join("***");
 
-module.exports = function createTelegram({ app, run, get, all, authenticate, requirePermission, loadAlertsFor, log = console, fetchImpl = globalThis.fetch, publicUrl = () => process.env.PUBLIC_URL || "" }) {
+module.exports = function createTelegram({ app, run, get, all, authenticate, requirePermission, loadAlertsFor, getPermissions, log = console, fetchImpl = globalThis.fetch, publicUrl = () => process.env.PUBLIC_URL || "" }) {
   let botToken = null;       // giải mã trong bộ nhớ, chỉ dùng để gọi Telegram
   let botInfo = null;        // { id, username, name }
   let updateOffset = 0;
@@ -48,6 +48,10 @@ module.exports = function createTelegram({ app, run, get, all, authenticate, req
       first_seen_at INTEGER, last_seen_at INTEGER, last_sent_at INTEGER, next_send_at INTEGER, snoozed_until INTEGER,
       PRIMARY KEY (link_id, alert_id), FOREIGN KEY (link_id) REFERENCES telegram_links(id) ON DELETE CASCADE)`);
     await run("CREATE TABLE IF NOT EXISTS telegram_meta (key TEXT PRIMARY KEY, value TEXT)");
+    // Tin "kênh xong": một tin cho mỗi kênh khi chạy xong, kèm số video thành công / lỗi. Mặc định bật cho mọi liên kết (kể cả cũ).
+    if (!(await all("PRAGMA table_info(telegram_links)")).some((c) => c.name === "notify_channels")) {
+      await run("ALTER TABLE telegram_links ADD COLUMN notify_channels INTEGER DEFAULT 1");
+    }
   }
 
   // ---------------------------------------------------------------- Gọi Telegram
@@ -173,6 +177,39 @@ module.exports = function createTelegram({ app, run, get, all, authenticate, req
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // ---------------------------------------------------------------- Tin "kênh xong"
+  // Gửi MỘT tin cho mỗi kênh vừa chạy xong tới các liên kết đang bật của đúng những người được xem máy đó (chủ máy + người xem tất cả).
+  // KHÔNG đi qua bộ máy cảnh báo (không debounce/nhắc lại): đây là báo cáo kết quả một lần, không phải trạng thái "đang có vấn đề".
+  // Trả { sent, failed } để test/ghi log; không bao giờ ném lỗi (không được làm hỏng việc nhận sự kiện từ app).
+  async function notifyChannel({ machineId, channel, level, message }) {
+    const out = { sent: 0, failed: 0 };
+    try {
+      if (!botToken || !machineId) return out;
+      const m = await get("SELECT machine_id, user_id, note, hostname FROM machines WHERE machine_id = ?", [machineId]);
+      if (!m) return out;
+      const links = await all(
+        `SELECT l.*, u.role AS user_role FROM telegram_links l JOIN users u ON u.id = l.user_id
+         WHERE l.enabled = 1 AND l.notify_channels = 1 AND u.status = 'active'`);
+      const icon = level === "error" ? "🔴" : level === "warning" ? "🟡" : "✅";
+      const text = [`${icon} ${channel || "Kênh"}`, message, `Máy: ${m.note || m.hostname || m.machine_id}`].filter(Boolean).join("\n");
+      for (const l of links) {
+        // Chỉ người được xem máy này: chủ máy, hoặc người có quyền xem tất cả
+        const perms = await getPermissions?.(l.user_role) || [];
+        const sees = l.user_id === m.user_id ? perms.includes("monitor:read:own") || perms.includes("monitor:read") : perms.includes("monitor:read");
+        if (!sees) continue;
+        const r = await sendTo(l, text);
+        if (r.ok) { out.sent++; await run("UPDATE telegram_links SET fail_count = 0, last_error = NULL, last_sent_at = ? WHERE id = ?", [iso(nowMs()), l.id]); }
+        else {
+          out.failed++;
+          const fails = (l.fail_count || 0) + 1;
+          if (isGone(r)) await run("UPDATE telegram_links SET enabled = 0, fail_count = ?, last_error = ? WHERE id = ?", [fails, `Đã ngừng: ${r.error}`.slice(0, 200), l.id]);
+          else await run("UPDATE telegram_links SET fail_count = ?, last_error = ?, enabled = ? WHERE id = ?", [fails, String(r.error).slice(0, 200), fails >= MAX_FAILS_BEFORE_PAUSE ? 0 : 1, l.id]);
+        }
+      }
+    } catch (e) { log.error("[telegram] notifyChannel:", scrubToken(e?.message, botToken)); }
+    return out;
+  }
+
   // ---------------------------------------------------------------- Vòng gửi cảnh báo
   const rowsToStates = (rows) => rows.map((r) => ({ ...r }));
 
@@ -250,7 +287,7 @@ module.exports = function createTelegram({ app, run, get, all, authenticate, req
   // ---------------------------------------------------------------- API
   const adminGuard = [authenticate, requirePermission("telegram:manage")];
   const userGuard = [authenticate, requirePermission("telegram:use")];
-  const linkView = (l) => ({ id: l.id, chat_title: l.chat_title, chat_type: l.chat_type, thread_id: l.thread_id, enabled: !!l.enabled, min_severity: l.min_severity, remind_hours: l.remind_hours,
+  const linkView = (l) => ({ id: l.id, notify_channels: l.notify_channels !== 0, chat_title: l.chat_title, chat_type: l.chat_type, thread_id: l.thread_id, enabled: !!l.enabled, min_severity: l.min_severity, remind_hours: l.remind_hours,
     last_sent_at: l.last_sent_at, last_error: l.last_error, fail_count: l.fail_count, created_at: l.created_at });
 
   // --- admin: cấu hình bot ---
@@ -328,6 +365,7 @@ module.exports = function createTelegram({ app, run, get, all, authenticate, req
         // Mở rộng mức nhận (chỉ lỗi -> cả cảnh báo nhẹ) thì cảnh báo nhẹ đang tồn tại không được dội ra
         if (l.min_severity === "error" && req.body.minSeverity === "warning") sets.push("seeded = 0");
       }
+      if (req.body?.notifyChannels !== undefined) { sets.push("notify_channels = ?"); p.push(req.body.notifyChannels ? 1 : 0); }
       if (req.body?.remindHours !== undefined) {
         const h = Number(req.body.remindHours);
         if (![0, 1, 3, 6, 12, 24, 48].includes(h)) return res.status(400).json({ message: "Khoảng nhắc không hợp lệ" });
@@ -394,5 +432,5 @@ module.exports = function createTelegram({ app, run, get, all, authenticate, req
     });
   }
 
-  return { initDb, start, stop, tick, handleUpdate, _internals: () => ({ botToken, botInfo }) };
+  return { initDb, start, stop, tick, handleUpdate, notifyChannel, _internals: () => ({ botToken, botInfo }) };
 };

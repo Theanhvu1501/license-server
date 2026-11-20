@@ -8,7 +8,7 @@
     success: { icon: "checkCircle", label: "Thành công" },
     info: { icon: "info", label: "Thông tin" },
   };
-  const KIND = { upload: "Upload", render: "Render", run: "Lượt chạy", error: "Lỗi" };
+  const KIND = { channel: "Kênh", upload: "Upload", render: "Render", run: "Lượt chạy", error: "Lỗi" }; // "render" giữ lại để đọc được thông báo cũ
 
   window.Notifications = {
     mount(el, { onOpenMonitor } = {}) {
@@ -93,7 +93,7 @@
         const list = q(".notif-list"), foot = q(".notif-foot");
         if (st.tab === "events") {
           list.innerHTML = st.items.length ? st.items.map(row).join("")
-            : `<div class="empty small">${icon("bell")}<strong>Chưa có thông báo</strong>Kết quả upload, render và lỗi sẽ hiện ở đây.</div>`;
+            : `<div class="empty small">${icon("bell")}<strong>Chưa có thông báo</strong>Khi một kênh chạy xong sẽ báo bao nhiêu video thành công, bao nhiêu lỗi.</div>`;
           foot.innerHTML = st.items.length && st.more ? '<button type="button" class="btn-link" data-a="more">Xem thêm</button>' : "";
         } else {
           list.innerHTML = st.alerts.length ? st.alerts.map(alertRow).join("")

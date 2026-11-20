@@ -52,6 +52,7 @@
 .out-sum > div { display: flex; flex-direction: column; min-width: 0; }
 .out-sum b { font-size: 22px; font-weight: 700; line-height: 1.2; }
 .out-sum span { font-size: 11px; color: var(--text-muted); }
+.z-out .out-sum { grid-template-columns: repeat(3, 1fr); } /* Sản lượng chỉ có 3 chỉ số; Tăng trưởng dùng cùng lớp nhưng có 4 */
 .ch-svg { width: calc(100% - 2 * var(--space-lg)); height: auto; display: block; }
 .ch-ax { font-size: 10px; fill: #64748b; }
 .chart-legend { display: flex; gap: var(--space-lg); flex-wrap: wrap; font-size: 11px; color: var(--text-secondary); padding: 0 0 var(--space-lg); }
@@ -94,7 +95,7 @@
 @media (max-width: 1100px) { .dash-2col { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 720px) {
   .health-grid { grid-template-columns: 1fr; }
-  .out-sum { grid-template-columns: repeat(2, 1fr); }
+  .out-sum, .z-out .out-sum { grid-template-columns: repeat(2, 1fr); }
   .cell-t, .cell-s { max-width: 150px; }
 }
 @media (prefers-reduced-motion: reduce) { .skel, .ch-donut circle, .hb-track i { animation: none !important; transition: none !important; } }
@@ -140,4 +141,5 @@ code { overflow-wrap: anywhere; }
 .tg-code-foot { display: flex; align-items: center; gap: var(--space-md); flex-wrap: wrap; font-size: 12px; }
 .btn-link { background: none; border: none; color: var(--accent-primary); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
 .btn-link:hover { text-decoration: underline; }
+.tg-link-opts .tg-opt:nth-child(3) { grid-column: 1 / -1; }
 @media (max-width: 560px) { .tg-link-opts { grid-template-columns: 1fr; } }

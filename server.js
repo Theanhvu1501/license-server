@@ -385,7 +385,9 @@ function requireRole(...roles) {
 // ================== MONITOR (nhận dữ liệu từ app + API giám sát cho web) ==================
 // Đăng nhập cho app VidMaster (tài khoản + mật khẩu + mã máy). Phải dựng TRƯỚC monitor vì claim token giám sát cần nó.
 const appAuth = createAppAuth({ app, get: dbGet, run: dbRun, all: dbAll, hashPassword, verifyPassword, getRolePermissions, jwtSecret: JWT_SECRET });
-const monitor = createMonitor({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, getPermissions: getRolePermissions, verifyAppToken: appAuth.verifyAppToken });
+const monitor = createMonitor({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, getPermissions: getRolePermissions, verifyAppToken: appAuth.verifyAppToken,
+  // telegram được tạo SAU monitor nên gọi trễ: đến lúc có sự kiện thì telegram đã tồn tại
+  onChannelDone: (info) => telegram.notifyChannel(info) });
 // Tín hiệu "cấu hình kênh đã đổi" tới trình duyệt (/ws/web) và app (qua kết nối giám sát)
 const realtime = createRealtime({
   verifyUserToken: async (token) => {
@@ -400,7 +402,7 @@ const realtime = createRealtime({
   notifyMachine: (machineId) => monitor.notifyMachine(machineId),
 });
 const channels = createChannels({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, verifyAppToken: appAuth.verifyAppToken, isOnline: (id) => monitor.isOnline(id), lookupExpiry: (addr, o) => providers.findExpiry(addr, o), onChanged: (userId, ...machineIds) => realtime.changed(userId, ...machineIds), onProgress: (userId) => realtime.progress(userId) });
-const telegram = createTelegram({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, loadAlertsFor: (id) => monitor.alertsForUser(id) });
+const telegram = createTelegram({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, loadAlertsFor: (id) => monitor.alertsForUser(id), getPermissions: getRolePermissions });
 const providers = createProviders({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission });
 providers.setOnSynced(() => channels.refreshExpiries());
 

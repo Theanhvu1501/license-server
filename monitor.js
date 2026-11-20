@@ -51,7 +51,7 @@ const secSince = (iso, now = Date.now()) => {
   return Number.isFinite(t) ? Math.max(0, Math.round((now - t) / 1000)) : null;
 };
 
-module.exports = function createMonitor({ app, run, get, all, authenticate, requirePermission, getPermissions, verifyAppToken, log = console }) {
+module.exports = function createMonitor({ app, run, get, all, authenticate, requirePermission, getPermissions, verifyAppToken, onChannelDone = null, log = console }) {
   const conns = new Map(); // machine_id -> ws đang kết nối (nguồn sự thật cho "online")
 
   // ======================= DB =======================
@@ -238,6 +238,11 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
       "INSERT INTO events (machine_id, channel, level, kind, message, created_at) VALUES (?,?,?,?,?,?)",
       [machineId, str(e.channel, 120) || null, level, str(e.kind, 40) || null, message, ok ? new Date(t).toISOString() : nowIso()]
     );
+    // "Kênh xong" (tổng kết một kênh): báo thêm cho Telegram. Lỗi ở đây không được làm mất việc ghi sự kiện.
+    if (onChannelDone && str(e.kind, 40) === "channel") {
+      try { await onChannelDone({ machineId, channel: str(e.channel, 120) || null, level, message }); }
+      catch (err) { log.error("onChannelDone:", err?.message || err); }
+    }
   }
 
   // Một video vừa chuyển bước / đổi trạng thái. Tin đến tuần tự trên mỗi kết nối nên đọc-rồi-ghi không bị đua.

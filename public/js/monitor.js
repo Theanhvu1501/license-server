@@ -268,7 +268,7 @@
       function tabEvents() {
         const list = st.detail.events || [];
         const filter = `<div class="seg">${[["", "Tất cả"], ["success", "Thành công"], ["error", "Lỗi"], ["warning", "Cảnh báo"], ["info", "Thông tin"]].map(([v, l]) => `<button data-lv="${v}" class="${st.level === v ? "active" : ""}">${l}</button>`).join("")}</div>`;
-        if (!list.length) return filter + empty("clock", "Chưa có sự kiện", "Sự kiện upload, render và lỗi sẽ hiện ở đây.");
+        if (!list.length) return filter + empty("clock", "Chưa có sự kiện", "Kết quả từng kênh, upload và lỗi sẽ hiện ở đây.");
         return filter + `<div class="card">${list.map((e) => `
           <div class="alert-row"><div class="alert-ico ${esc(e.level)}">${icon(LEVEL_ICON[e.level] || "activity")}</div>
             <div class="body"><div class="t">${esc(e.message)}</div><div class="w">${e.channel ? esc(e.channel) : ""}</div></div>

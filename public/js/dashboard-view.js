@@ -68,9 +68,9 @@
         const series = [{ key: "upload_ok", label: "Upload thành công", color: C.ok }, { key: "upload_err", label: "Upload lỗi", color: C.err }, { key: "render", label: "Render", color: C.brand }];
         return `<section class="card zone z-out" aria-label="Sản lượng">
           <div class="zone-title">${icon("film")}<h3>Sản lượng ${d.range.days} ngày</h3><span class="zn">3</span></div>
-          <div class="out-sum"><div><b class="num">${n(t.render)}</b><span>video render</span></div><div><b class="num" style="color:${C.ok}">${n(t.upload_ok)}</b><span>upload thành công</span></div><div><b class="num" style="color:${t.upload_err ? C.err : "inherit"}">${n(t.upload_err)}</b><span>upload lỗi</span></div><div><b class="num">${rate === null ? "—" : rate + "%"}</b><span>tỉ lệ thành công</span></div></div>
+          <div class="out-sum"><div><b class="num" style="color:${C.ok}">${n(t.upload_ok)}</b><span>upload thành công</span></div><div><b class="num" style="color:${t.upload_err ? C.err : "inherit"}">${n(t.upload_err)}</b><span>upload lỗi</span></div><div><b class="num">${rate === null ? "—" : rate + "%"}</b><span>tỉ lệ thành công</span></div></div>
           ${Charts.stackedBars(o.days, [series[0], series[1]])}
-          <div class="chart-legend">${[series[0], series[1]].map((s) => `<span><i style="background:${s.color}"></i>${s.label}</span>`).join("")}<span class="muted">Render: ${n(t.render)}</span></div></section>`;
+          <div class="chart-legend">${[series[0], series[1]].map((s) => `<span><i style="background:${s.color}"></i>${s.label}</span>`).join("")}</div></section>`;
       }
 
       // ---------- 4. Tăng trưởng ----------

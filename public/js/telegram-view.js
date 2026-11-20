@@ -12,7 +12,7 @@
     document.body.insertAdjacentHTML("beforeend", `
       <div class="modal" id="tg-modal"><div class="modal-content wide" role="dialog" aria-modal="true" aria-labelledby="tg-title">
         <div class="modal-header"><div class="modal-icon">${icon("bell")}</div>
-          <div class="modal-titles"><h3 id="tg-title">Thông báo Telegram</h3><p>Nhận cảnh báo kênh, proxy, upload ngay trên điện thoại</p></div>
+          <div class="modal-titles"><h3 id="tg-title">Thông báo Telegram</h3><p>Nhận cảnh báo và kết quả mỗi kênh (bao nhiêu video thành công, lỗi) ngay trên điện thoại</p></div>
           <button type="button" class="modal-close" id="tg-x" aria-label="Đóng">${icon("x")}</button></div>
         <div class="modal-body" id="tg-body"></div>
         <div class="modal-footer"><button type="button" class="btn btn-secondary" id="tg-close">Đóng</button></div>
@@ -34,6 +34,7 @@
       <div class="tg-link-opts">
         <label class="tg-opt"><span>Mức nhận</span><select data-f="minSeverity"><option value="warning" ${l.min_severity === "warning" ? "selected" : ""}>Lỗi và cảnh báo nhẹ</option><option value="error" ${l.min_severity === "error" ? "selected" : ""}>Chỉ lỗi</option></select></label>
         <label class="tg-opt"><span>Nhắc lại nếu chưa xử lý</span><select data-f="remindHours">${REMIND.map(([v, t]) => `<option value="${v}" ${l.remind_hours === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label class="tg-opt"><span>Báo khi kênh chạy xong</span><select data-f="notifyChannels"><option value="1" ${l.notify_channels ? "selected" : ""}>Bật: bao nhiêu video thành công, lỗi</option><option value="0" ${!l.notify_channels ? "selected" : ""}>Tắt</option></select></label>
       </div>
       <div class="tg-link-act"><button class="btn btn-secondary btn-sm" data-a="test">Gửi tin thử</button>
         <button class="btn btn-secondary btn-sm" data-a="toggle">${l.enabled ? "Tạm tắt" : "Bật lại"}</button>
@@ -112,7 +113,7 @@
   async function onMineChange(e) {
     const f = e.target.dataset.f; if (!f) return;
     const id = e.target.closest("[data-id]").dataset.id;
-    try { await api(`/api/telegram/links/${id}`, { method: "PUT", body: JSON.stringify({ [f]: f === "remindHours" ? Number(e.target.value) : e.target.value }) }); toast("Đã lưu"); }
+    try { await api(`/api/telegram/links/${id}`, { method: "PUT", body: JSON.stringify({ [f]: f === "remindHours" ? Number(e.target.value) : f === "notifyChannels" ? e.target.value === "1" : e.target.value }) }); toast("Đã lưu"); }
     catch (err) { toast(err.message, "error"); loadMine(); }
   }
 
