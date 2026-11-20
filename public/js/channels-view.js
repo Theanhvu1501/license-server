@@ -72,7 +72,7 @@
 
   // ---------------------------------------------------------------- khung chính
   window.ChannelsView = {
-    mount(root, { admin = false } = {}) {
+    mount(root, { admin = false, readOnly = true } = {}) {
       const st = { data: { channels: [], machines: [], users: [], limits: {} }, q: "", fUser: "", fMode: "", fState: "", sel: new Set(), loaded: false, busy: false, draft: null, collapsed: new Set(), cur: null, dirty: false };
       try { for (const k of JSON.parse(localStorage.getItem("cv_collapsed") || "[]")) st.collapsed.add(String(k)); } catch { /* không quan trọng */ }
       const saveCollapsed = () => { try { localStorage.setItem("cv_collapsed", JSON.stringify([...st.collapsed])); } catch { /* ignore */ } };
@@ -87,8 +87,8 @@
           <select id="cv-state" aria-label="Trạng thái"><option value="">Mọi trạng thái</option><option value="on">Đang bật</option><option value="off">Đang tắt</option><option value="warn">Có cảnh báo</option></select>
         </div>
         <div class="cv-actions">
-          <button type="button" class="btn btn-primary" id="cv-add">${icon("plus")}Thêm kênh</button>
-          <button type="button" class="btn btn-secondary" id="cv-import">${icon("upload")}Nhập từ Excel</button>
+          ${readOnly ? `<span class="cv-ro-note">${icon("lock")}Chỉ xem: cấu hình kênh sửa trong app VidMaster trên máy.</span>` : `<button type="button" class="btn btn-primary" id="cv-add">${icon("plus")}Thêm kênh</button>
+          <button type="button" class="btn btn-secondary" id="cv-import">${icon("upload")}Nhập từ Excel</button>`}
           <button type="button" class="btn btn-secondary" id="cv-history">${icon("clock")}Lịch sử thay đổi</button>
           <span class="cv-count muted" id="cv-count"></span>
         </div>
@@ -140,7 +140,7 @@
           <td class="cv-c-sel"><input type="checkbox" class="cv-sel" data-id="${c.id}" aria-label="Chọn ${esc(c.name)}"${st.sel.has(c.id) ? " checked" : ""} /></td>
           <td><div class="cv-name"><strong>${esc(c.name)}</strong>${w.length ? `<span class="cv-warn" tabindex="0" role="button" data-tip="c:${c.id}" aria-label="${w.length} cảnh báo: ${esc(w.map((x) => x.message).join("; "))}">${icon("alert")}${w.length}</span>` : ""}</div>
             <div class="cv-sub">${admin ? `@${esc(c.ownerUsername)} · ` : ""}${modeChip(c.renderMode)}</div></td>
-          <td><button type="button" class="cv-switch" role="switch" aria-checked="${c.enabled}" aria-label="Bật kênh ${esc(c.name)}" data-act="toggle" data-id="${c.id}"><i></i></button></td>
+          <td><button type="button" class="cv-switch" role="switch" aria-checked="${c.enabled}" aria-label="Bật kênh ${esc(c.name)}" data-act="toggle"${readOnly ? ' disabled title="Chỉ xem: bật/tắt kênh trong app"' : ""} data-id="${c.id}"><i></i></button></td>
           <td class="cv-pxcell">${c.proxy ? proxyBadge(c, true) : '<span class="muted">—</span>'}</td>
           <td class="num cv-today${full ? " full" : ""}" title="Video đã up hôm nay / số video cấu hình mỗi ngày"><b>${vs.today}</b><span>/${vs.perDay}</span></td>
           <td class="num cv-errs${vs.errors ? " has" : ""}" title="Video đang ở trạng thái lỗi hoặc bị bỏ qua (mở kênh, tab Video, lọc 'Lỗi' để xem)">${vs.errors || "0"}</td>
@@ -179,7 +179,7 @@
           <div class="cv-ginfo"><div class="cv-gtitle">${icon(m ? "machine" : "alert")}<strong>${title}</strong>${status}</div><div class="cv-gsub">${sub}</div></div>
           <div class="cv-gstats"><span title="Số kênh"><b>${rows.length}</b> kênh</span><span title="Đang bật"><b>${on}</b> bật</span><span title="Video đã up hôm nay / tổng video mỗi ngày của các kênh đang bật"><b>${rows.filter((c) => c.enabled).reduce((a, c) => a + c.videoStats.today, 0)}/${perDay}</b> up hôm nay</span>${rows.reduce((a, c) => a + c.videoStats.errors, 0) ? `<span class="cv-gerr" title="Tổng video lỗi hoặc bị bỏ qua của các kênh trong máy này"><b>${rows.reduce((a, c) => a + c.videoStats.errors, 0)}</b> lỗi</span>` : ""}${warn ? `<span class="cv-gwarn" tabindex="0" role="button" data-tip="g:${esc(g.key || "__none")}" aria-label="${warn} kênh có cảnh báo">${icon("alert")}${warn}</span>` : ""}</div>
           <div class="cv-gact">${rows.length ? `<label class="cv-gall"><input type="checkbox" class="cv-gsel" data-g="${esc(g.key)}" aria-label="Chọn mọi kênh của ${title}"${sel === rows.length ? " checked" : ""} /><span>Chọn hết</span></label>` : ""}
-            ${m ? `<button type="button" class="btn btn-secondary btn-sm" data-gact="add" data-m="${esc(g.key)}">${icon("plus")}Thêm kênh</button><button type="button" class="btn btn-secondary btn-sm" data-gact="import" data-m="${esc(g.key)}" title="Nhập kênh từ file Excel vào máy này">${icon("upload")}Nhập Excel</button>` : ""}</div>
+            ${m && !readOnly ? `<button type="button" class="btn btn-secondary btn-sm" data-gact="add" data-m="${esc(g.key)}">${icon("plus")}Thêm kênh</button><button type="button" class="btn btn-secondary btn-sm" data-gact="import" data-m="${esc(g.key)}" title="Nhập kênh từ file Excel vào máy này">${icon("upload")}Nhập Excel</button>` : ""}</div>
         </div>`;
         const body = !open ? "" : rows.length
           ? `<div class="table-wrap"><table class="cv-table"><thead><tr><th class="cv-c-sel"></th><th>Kênh</th><th>Bật</th><th title="Số ngày còn lại của proxy">Hạn proxy</th><th title="Video đã up hôm nay / số video cấu hình mỗi ngày">Hôm nay</th><th title="Số video lỗi hoặc bị bỏ qua">Lỗi</th><th class="hide-sm" title="Tổng đã đăng / tổng video trong danh sách">Tổng</th></tr></thead><tbody>${rows.map(rowHtml).join("")}</tbody></table></div>`
@@ -267,6 +267,7 @@
         st.dirty = false; st.draft = null; st.cur = { id, tab }; renderSide(); renderList();
       }
       async function openNew(defMachineId) {
+        if (readOnly) return;
         if (!(await confirmLeave())) return;
         st.dirty = false; st.draft = null; st.cur = { id: "new", tab: "cfg", defM: defMachineId || "" }; renderSide(); renderList();
       }
@@ -285,7 +286,7 @@
         const m = c ? st.data.machines.find((x) => x.machine_id === c.machineId) : null;
         const sub = isNew ? "Cấu hình render và lịch đăng của kênh mới" : [admin ? "@" + c.ownerUsername : "", m ? machineName(m) : "Chưa gán máy", `hôm nay ${c.videoStats.today}/${c.videoStats.perDay}`, c.videoStats.errors ? `${c.videoStats.errors} lỗi` : "", `đã đăng ${c.videoStats.posted}/${c.videoStats.total} video`].filter(Boolean).join(" · ");
         $id("cv-phead").innerHTML = `<div class="cv-ptitle"><strong>${esc(isNew ? "Thêm kênh" : c.name)}</strong><span>${esc(sub)}</span></div>
-          <div class="cv-pbtns">${isNew ? "" : `<button type="button" class="btn-icon ok" data-p="clone" title="Nhân bản kênh" aria-label="Nhân bản kênh">${icon("copy")}</button><button type="button" class="btn-icon danger" data-p="del" title="Xóa kênh" aria-label="Xóa kênh">${icon("trash")}</button>`}<button type="button" class="btn-icon" data-p="close" title="Đóng (Esc)" aria-label="Đóng khung chi tiết">${icon("x")}</button></div>`;
+          <div class="cv-pbtns">${isNew || readOnly ? "" : `<button type="button" class="btn-icon ok" data-p="clone" title="Nhân bản kênh" aria-label="Nhân bản kênh">${icon("copy")}</button><button type="button" class="btn-icon danger" data-p="del" title="Xóa kênh" aria-label="Xóa kênh">${icon("trash")}</button>`}<button type="button" class="btn-icon" data-p="close" title="Đóng (Esc)" aria-label="Đóng khung chi tiết">${icon("x")}</button></div>`;
       }
       function renderTabs() {
         const isNew = st.cur.id === "new", box = $id("cv-ptabs");
@@ -423,9 +424,10 @@
         const key = isNew ? "new:" + (st.cur.defM || "") : String(c.id);
         if (!st.draft || st.draft.key !== key) st.draft = makeDraft(c);
         const d = st.draft, body = $id("cv-pbody"), keep = body.scrollTop;
-        body.innerHTML = `<form id="cv-form" autocomplete="off" novalidate>${formBody(isNew)}<div class="cv-pfoot">${isNew ? `<button type="button" class="btn btn-secondary" data-p="close">Hủy</button>` : ""}<button type="submit" class="btn btn-primary" id="cv-save">${isNew ? "Tạo kênh" : "Lưu thay đổi"}</button></div></form>`;
+        body.innerHTML = `<form id="cv-form" autocomplete="off" novalidate>${formBody(isNew)}<div class="cv-pfoot">${isNew ? `<button type="button" class="btn btn-secondary" data-p="close">Hủy</button>` : ""}${readOnly ? "" : `<button type="submit" class="btn btn-primary" id="cv-save">${isNew ? "Tạo kênh" : "Lưu thay đổi"}</button>`}</div></form>`;
         body.scrollTop = keep;
         const form = $id("cv-form");
+        if (readOnly) form.querySelectorAll("input,select,textarea,button").forEach((x) => { x.disabled = true; });
         const sync = () => { d.raw = { ...d.raw, ...readControls(form) }; d.machineId = ($id("cv-mach") || {}).value || ""; };
         form.addEventListener("input", () => { st.dirty = true; });
         form.onchange = (e) => {
@@ -689,6 +691,7 @@
 
       // ---------------------------------------------------------------- Nhập từ Excel
       function openImport(defMachineId) {
+        if (readOnly) return;
         const imp = { wb: null, sheets: [], rows: null, firstRowNo: 1, plan: null, sanitized: null, name: "" };
         const dmach = defMachineId ? st.data.machines.find((m) => m.machine_id === defMachineId) : null;
         const defOwner = (dmach && dmach.user_id) || Number(st.fUser) || (admin ? (st.data.users.find((u) => u.username.toLowerCase() === "sondang") || st.data.users[0] || {}).id : 0) || 0;
@@ -802,11 +805,13 @@
 
       // ---------------------------------------------------------------- sự kiện
       async function toggle(c, btn) {
+        if (readOnly) return;
         btn.disabled = true;
         try { await api(`/api/channel-configs/${c.id}`, { method: "PUT", body: JSON.stringify({ enabled: !c.enabled, version: c.version }) }); await load(); }
         catch (e) { toast(e.message, "error"); await load(); }
       }
       async function del(c) {
+        if (readOnly) return;
         if (!(await confirmDialog({ title: `Xóa kênh ${c.name}?`, message: "Cấu hình kênh này sẽ bị xóa khỏi web. Không ảnh hưởng tới kênh YouTube và file trên máy.", confirmText: "Xóa kênh" }))) return;
         try { await api(`/api/channel-configs/${c.id}`, { method: "DELETE" }); toast("Đã xóa kênh"); st.sel.delete(c.id); if (st.cur && st.cur.id === c.id) { st.cur = null; st.dirty = false; st.draft = null; renderSide(); } await load(); } catch (e) { toast(e.message, "error"); }
       }
@@ -892,9 +897,10 @@
         if (t.id === "cv-state") { st.fState = t.value; return renderList(); }
       });
       $q.addEventListener("input", () => { st.q = $q.value; renderList(); });
-      $id("cv-add").onclick = () => { if (admin && !st.data.users.length) return toast("Chưa có người dùng nào", "error"); openNew(); };
-      
-      $id("cv-import").onclick = () => openImport();
+      // Hai nút này không có ở chế độ chỉ xem
+      const addBtn = $id("cv-add"), impBtn = $id("cv-import");
+      if (addBtn) addBtn.onclick = () => { if (admin && !st.data.users.length) return toast("Chưa có người dùng nào", "error"); openNew(); };
+      if (impBtn) impBtn.onclick = () => openImport();
       $id("cv-history").onclick = openHistory;
 
       // ---- Cập nhật theo thời gian thực: server chỉ báo "có thay đổi", trang tự nạp lại qua API như bình thường.

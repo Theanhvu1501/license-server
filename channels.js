@@ -103,6 +103,8 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       if (!have.includes(col)) await run(`ALTER TABLE projects ADD COLUMN ${col} ${type} NOT NULL DEFAULT ${def}`);
     }
     if (!(await all("SELECT name FROM pragma_table_info('projects')")).some((r) => r.name === "last_render_at")) await run("ALTER TABLE projects ADD COLUMN last_render_at TEXT");
+    // Cấu hình render DÙNG CHUNG của mẻ (JSON): kiểu render, độ mờ, chroma key... Đường dẫn/khóa API/proxy KHÔNG bao giờ lưu ở đây.
+    if (!(await all("SELECT name FROM pragma_table_info('projects')")).some((r) => r.name === "render_json")) await run("ALTER TABLE projects ADD COLUMN render_json TEXT");
 
     // Kênh trong dự án (bán thủ công): chỉ cần tên + GPM profile, không cần config render/URLs
     await run(`CREATE TABLE IF NOT EXISTS project_channels (
@@ -1022,10 +1024,39 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
   // ==================== API VÒNG RENDER (chế độ bán thủ công) ====================
   // Quyền: dùng lại channels:read / channels:write (không tạo quyền riêng)
 
+  // Danh sách khóa dùng chung phải KHỚP sheet/render-share.js trong app. Server lọc lại để dù app lỗi cũng không lưu đường dẫn/khóa.
+  const SHARED_RENDER = new Set(["day", "videos", "videoSpeed", "cycleDays", "renderMode", "opacity", "chromaKeyMode", "chromaKeyColor", "chromaKeySimilarity",
+    "keepColorColors", "keepColorCrop", "keepColorHeight", "keepColorYOffset", "keepColorAddDarkLayer", "keepSimilarity", "height", "y_offset", "personEnabled", "personPos", "personScale",
+    "bgBlurEnabled", "bgBlur", "mainScale", "mainOpacity", "frameEnabled", "frameScale", "effectEnabled", "effectOpacity", "effectBlend", "effectKeyThreshold",
+    "dualFrameMainX", "dualFrameMainY", "dualFrameMainWidth", "dualFrameMainHeight", "dualFrameMainOpacity", "dualFrameSmallX", "dualFrameSmallY", "dualFrameSmallWidth",
+    "dualFrameSmallHeight", "dualFrameSmallOpacity", "dualFrameSmallRadius", "dualFrameFrameEnabled", "dualFrameFrameScale"]);
+  // Giá trị trông như đường dẫn, URL, khóa Google hoặc JWT thì không lưu (cùng luật với isSecretLooking trong app).
+  const secretish = (v) => {
+    if (typeof v !== "string") return false;
+    const t = v.trim();
+    if (!t) return false;
+    if (t.includes("://")) return true;                                   // mọi URL (có thể kèm user:pass)
+    const sep = String.fromCharCode(92);                                   // dấu gạch ngược
+    if (t.charAt(1) === ":" && (t.charAt(2) === sep || t.charAt(2) === "/")) return true; // C:\... hoặc D:/...
+    if (t.startsWith(sep + sep) || (t.startsWith("/") && t.indexOf("/", 1) > 0)) return true; // chia sẻ mạng hoặc đường dẫn Unix
+    return t.includes("AIza") || t.startsWith("eyJ");                     // khóa Google, JWT
+  };
+  function cleanRender(input) {
+    const out = {};
+    if (!input || typeof input !== "object" || Array.isArray(input)) return out;
+    for (const [k, v] of Object.entries(input)) {
+      if (!SHARED_RENDER.has(k) || secretish(v)) continue;
+      if (v === null || typeof v === "boolean" || typeof v === "number") out[k] = v;
+      else if (typeof v === "string") out[k] = v.slice(0, 200);
+    }
+    return out;
+  }
+  const parseRender = (s) => { try { const o = JSON.parse(s); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch { return {}; } };
+
   const projectToRec = (r) => ({
     id: r.id, userId: r.user_id, machineId: r.machine_id || null,
     name: r.name, description: r.description || "",
-    totalDays: r.total_days ?? 19, videosPerDay: r.videos_per_day ?? 3, cycleDays: r.cycle_days ?? r.total_days ?? 19, warnDays: r.warn_days ?? 1, lastRenderAt: r.last_render_at || null,
+    totalDays: r.total_days ?? 19, videosPerDay: r.videos_per_day ?? 3, cycleDays: r.cycle_days ?? r.total_days ?? 19, warnDays: r.warn_days ?? 1, lastRenderAt: r.last_render_at || null, render: parseRender(r.render_json),
     createdAt: r.created_at, updatedAt: r.updated_at,
   });
   const projChToRec = (r) => ({
@@ -1325,8 +1356,8 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (!name) return res.status(400).json({ message: "Tên mẻ không được để trống" });
     const total = clampN(b.totalDays, 1, 365, 19), ts = nowIso();
     try {
-      const r = await run("INSERT INTO projects (user_id, machine_id, name, description, total_days, videos_per_day, cycle_days, warn_days, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-        [a.user.id, a.machine.machine_id, name, String(b.description || "").slice(0, 500), total, clampN(b.videosPerDay, 1, 100, 3), clampN(b.cycleDays, 1, 365, total), clampN(b.warnDays, 0, 30, 1), ts, ts]);
+      const r = await run("INSERT INTO projects (user_id, machine_id, name, description, total_days, videos_per_day, cycle_days, warn_days, render_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [a.user.id, a.machine.machine_id, name, String(b.description || "").slice(0, 500), total, clampN(b.videosPerDay, 1, 100, 3), clampN(b.cycleDays, 1, 365, total), clampN(b.warnDays, 0, 30, 1), JSON.stringify(cleanRender(b.render)), ts, ts]);
       notify(a.user.id, a.machine.machine_id);
       res.status(201).json(await batchOut(await get("SELECT * FROM projects WHERE id = ?", [r.lastID])));
     } catch (e) { if (isUnique(e)) return res.status(409).json({ message: "Đã có mẻ tên “" + name + "”" }); throw e; }
@@ -1341,10 +1372,10 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const name = has("name") ? String(b.name).trim().slice(0, 100) : row.name;
     if (!name) return res.status(400).json({ message: "Tên mẻ không được để trống" });
     try {
-      await run("UPDATE projects SET name=?, description=?, total_days=?, videos_per_day=?, cycle_days=?, warn_days=?, updated_at=? WHERE id=?",
+      await run("UPDATE projects SET name=?, description=?, total_days=?, videos_per_day=?, cycle_days=?, warn_days=?, render_json=?, updated_at=? WHERE id=?",
         [name, has("description") ? String(b.description || "").slice(0, 500) : row.description, has("totalDays") ? clampN(b.totalDays, 1, 365, row.total_days) : row.total_days,
           has("videosPerDay") ? clampN(b.videosPerDay, 1, 100, row.videos_per_day) : row.videos_per_day, has("cycleDays") ? clampN(b.cycleDays, 1, 365, row.cycle_days) : row.cycle_days,
-          has("warnDays") ? clampN(b.warnDays, 0, 30, row.warn_days) : row.warn_days, nowIso(), row.id]);
+          has("warnDays") ? clampN(b.warnDays, 0, 30, row.warn_days) : row.warn_days, has("render") ? JSON.stringify(cleanRender(b.render)) : (row.render_json || "{}"), nowIso(), row.id]);
     } catch (e) { if (isUnique(e)) return res.status(409).json({ message: "Đã có mẻ tên “" + name + "”" }); throw e; }
     notify(a.user.id, a.machine.machine_id);
     res.json(await batchOut(await get("SELECT * FROM projects WHERE id = ?", [row.id])));

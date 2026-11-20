@@ -32,7 +32,7 @@
           <button class="tab-button hidden" data-tab="monitor"><span data-icon="activity"></span>Giám sát<span class="count hidden" id="count-monitor">0</span></button>
           <div class="nav-title" style="margin-top:12px">Quản lý</div>
           <button class="tab-button hidden" data-tab="channels"><span data-icon="film"></span>Kênh Auto</button>
-          <button class="tab-button hidden" data-tab="projects"><span data-icon="folder"></span>Dự án theo mẻ</button>
+          <button class="tab-button hidden" data-tab="projects"><span data-icon="folder"></span>Mẻ</button>
           <button class="tab-button" data-tab="machines"><span data-icon="machine"></span>Máy của tôi<span class="count" id="count-machines">0</span></button>
         </nav>
 
@@ -55,13 +55,13 @@
 
           <!-- ===== Kênh ===== -->
           <section class="tab-content" id="tab-channels">
-            <div class="tab-header"><div><h2>Cấu hình kênh</h2><p>Kiểu render, giờ đăng và lịch của từng kênh. App trên máy sẽ lấy cấu hình từ đây.</p></div></div>
+            <div class="tab-header"><div><h2>Kênh Auto</h2><p>Theo dõi cấu hình và tiến độ các kênh chạy tự động. Cấu hình được sửa trong app trên máy.</p></div></div>
             <div id="channels-root"></div>
           </section>
 
           <!-- ===== Dự án (chế độ theo mẻ) ===== -->
           <section class="tab-content" id="tab-projects">
-            <div class="tab-header"><div><h2>Dự án</h2><p>Theo dõi kênh làm theo mẻ: kênh nào sắp hết lịch để upload tiếp.</p></div></div>
+            <div class="tab-header"><div><h2>Mẻ</h2><p>Mẻ nào đang render, thay thumb, lên lịch và kênh nào sắp hết lịch để upload tiếp. Mẻ được tạo và sửa trong app.</p></div></div>
             <div id="projects-root"></div>
           </section>
 
