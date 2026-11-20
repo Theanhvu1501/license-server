@@ -119,14 +119,22 @@
         }
       }
 
+      // Số ngày còn lại của proxy (lấy từ nhà cung cấp proxy đã kết nối ở tab Cấu hình), giống cột hạn proxy trong Giám sát
+      function proxyBadge(c) {
+        if (!c.proxy) return "";
+        const d = c.proxyDaysLeft;
+        if (d === null || d === undefined) return `<span class="cv-px none" title="Chưa biết hạn: kết nối nhà cung cấp proxy ở tab Cấu hình để tự lấy ngày hết hạn">Proxy: chưa rõ hạn</span>`;
+        const cls = d <= 0 ? "bad" : d <= 3 ? "bad" : d <= 7 ? "warn" : "ok";
+        return `<span class="cv-px ${cls}" title="Hết hạn ${esc(fmtDate(c.proxyExpiresAt, false))}">${d <= 0 ? "Proxy đã hết hạn" : `Proxy còn ${d} ngày`}</span>`;
+      }
       const modeChip = (m) => `<span class="chip">${esc(MODE_LABEL[m] || m)}</span>`;
       // Một dòng gọn: bấm vào dòng để mở thông tin kênh ở khung bên cạnh
       function rowHtml(c) {
         const w = c.warnings, cur = !!(st.cur && st.cur.id === c.id);
         return `<tr data-id="${c.id}" tabindex="0" title="Bấm để xem và sửa kênh" class="cv-row${st.sel.has(c.id) ? " cv-selected" : ""}${cur ? " cv-current" : ""}"${cur ? ' aria-current="true"' : ""}>
           <td class="cv-c-sel"><input type="checkbox" class="cv-sel" data-id="${c.id}" aria-label="Chọn ${esc(c.name)}"${st.sel.has(c.id) ? " checked" : ""} /></td>
-          <td><div class="cv-name"><strong>${esc(c.name)}</strong>${w.length ? `<span class="cv-warn" title="${esc(w.map((x) => x.message).join("\n"))}">${icon("alert")}${w.length}</span>` : ""}</div>
-            <div class="cv-sub">${admin ? `@${esc(c.ownerUsername)}` : ""}${admin && c.uploadEnabled ? " · " : ""}${c.uploadEnabled ? "tự upload" : "chỉ render"}</div></td>
+          <td><div class="cv-name"><strong>${esc(c.name)}</strong>${w.length ? `<span class="cv-warn" tabindex="0" role="button" data-tip="c:${c.id}" aria-label="${w.length} cảnh báo: ${esc(w.map((x) => x.message).join("; "))}">${icon("alert")}${w.length}</span>` : ""}</div>
+            <div class="cv-sub">${admin ? `@${esc(c.ownerUsername)}` : ""}${admin && c.uploadEnabled ? " · " : ""}${c.uploadEnabled ? "tự upload" : "chỉ render"}${c.proxy ? " " + proxyBadge(c) : ""}</div></td>
           <td><button type="button" class="cv-switch" role="switch" aria-checked="${c.enabled}" aria-label="Bật kênh ${esc(c.name)}" data-act="toggle" data-id="${c.id}"><i></i></button></td>
           <td>${modeChip(c.renderMode)}</td>
           <td class="num hide-sm">${c.videosPerDay}</td></tr>`;
@@ -162,7 +170,7 @@
         const head = `<div class="cv-ghead">
           <button type="button" class="cv-gtoggle" data-g="${esc(g.key || "__none")}" aria-expanded="${open}" aria-label="${open ? "Thu gọn" : "Mở"} ${title}">${icon("chevron")}</button>
           <div class="cv-ginfo"><div class="cv-gtitle">${icon(m ? "machine" : "alert")}<strong>${title}</strong>${status}</div><div class="cv-gsub">${sub}</div></div>
-          <div class="cv-gstats"><span title="Số kênh"><b>${rows.length}</b> kênh</span><span title="Đang bật"><b>${on}</b> bật</span><span title="Tổng video mỗi ngày của các kênh đang bật"><b>${perDay}</b> video/ngày</span>${warn ? `<span class="cv-gwarn" title="Kênh có cảnh báo">${icon("alert")}${warn}</span>` : ""}</div>
+          <div class="cv-gstats"><span title="Số kênh"><b>${rows.length}</b> kênh</span><span title="Đang bật"><b>${on}</b> bật</span><span title="Tổng video mỗi ngày của các kênh đang bật"><b>${perDay}</b> video/ngày</span>${warn ? `<span class="cv-gwarn" tabindex="0" role="button" data-tip="g:${esc(g.key || "__none")}" aria-label="${warn} kênh có cảnh báo">${icon("alert")}${warn}</span>` : ""}</div>
           <div class="cv-gact">${rows.length ? `<label class="cv-gall"><input type="checkbox" class="cv-gsel" data-g="${esc(g.key)}" aria-label="Chọn mọi kênh của ${title}"${sel === rows.length ? " checked" : ""} /><span>Chọn hết</span></label>` : ""}
             ${m ? `<button type="button" class="btn btn-secondary btn-sm" data-gact="add" data-m="${esc(g.key)}">${icon("plus")}Thêm kênh</button><button type="button" class="btn btn-secondary btn-sm" data-gact="import" data-m="${esc(g.key)}" title="Nhập kênh từ file Excel vào máy này">${icon("upload")}Nhập Excel</button>` : ""}</div>
         </div>`;
@@ -172,6 +180,7 @@
         return `<section class="card cv-group${open ? "" : " closed"}${m && !m.online && m.status === "active" ? " off" : ""}" data-m="${esc(g.key)}">${head}${body}</section>`;
       }
       function renderList() {
+        hideTip();
         const rows = visibleRows();
         st.sel = new Set([...st.sel].filter((id) => byId(id)));
         const groups = groupsOf(rows);
@@ -294,12 +303,70 @@
         if (st.cur.tab === "cfg") { st.draft = null; renderSide(); } else renderHead();
       }
 
+      // ---------------------------------------------------------------- Cảnh báo cấu hình: tooltip + hộp "Cần xử lý"
+      const fieldLabel = (k) => (S.fieldByKey(k) ? S.fieldByKey(k).label : "");
+      const tipEl = document.createElement("div");
+      tipEl.id = "cv-tip"; tipEl.className = "cv-tip"; tipEl.setAttribute("role", "tooltip"); tipEl.hidden = true;
+      document.body.appendChild(tipEl);
+      let tipFor = null;
+      const warnItems = (w) => w.map((x) => `<li>${fieldLabel(x.field) ? `<b>${esc(fieldLabel(x.field))}</b>` : ""}${esc(x.message)}</li>`).join("");
+      function tipHtml(spec) {
+        const [kind, key] = [spec.slice(0, 1), spec.slice(2)];
+        if (kind === "c") {
+          const c = byId(Number(key)); if (!c || !c.warnings.length) return "";
+          return `<div class="cv-tip-h">${icon("alert")}<strong>${esc(c.name)}</strong><span>${c.warnings.length} vấn đề cần xử lý</span></div><ul>${warnItems(c.warnings)}</ul><div class="cv-tip-f">Bấm để mở kênh và sửa</div>`;
+        }
+        const rows = visibleRows().filter((c) => (c.machineId || "__none") === key && c.warnings.length);
+        if (!rows.length) return "";
+        const more = rows.length > 8 ? `<li class="cv-tip-more">… và ${rows.length - 8} kênh khác</li>` : "";
+        return `<div class="cv-tip-h">${icon("alert")}<strong>${rows.length} kênh có cảnh báo</strong></div><ul>${rows.slice(0, 8).map((c) => `<li><b>${esc(c.name)}</b>${esc(c.warnings.map((x) => x.message).join("; "))}</li>`).join("")}${more}</ul><div class="cv-tip-f">Bấm để mở kênh đầu tiên</div>`;
+      }
+      function placeTip(el) {
+        const r = el.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight;
+        tipEl.style.left = "0px"; tipEl.style.top = "0px"; tipEl.style.maxWidth = Math.min(380, vw - 16) + "px";
+        const t = tipEl.getBoundingClientRect();
+        let left = Math.min(Math.max(8, r.left + r.width / 2 - t.width / 2), vw - t.width - 8);
+        let top = r.bottom + 8;
+        if (top + t.height > vh - 8) top = Math.max(8, r.top - t.height - 8); // hết chỗ phía dưới thì hiện phía trên
+        tipEl.style.left = Math.round(left) + "px"; tipEl.style.top = Math.round(top) + "px";
+      }
+      function showTip(el) {
+        const html = tipHtml(el.dataset.tip); if (!html) return hideTip();
+        tipFor = el; tipEl.innerHTML = html; tipEl.hidden = false; placeTip(el);
+        el.setAttribute("aria-describedby", "cv-tip");
+      }
+      function hideTip() { if (tipFor) tipFor.removeAttribute("aria-describedby"); tipFor = null; tipEl.hidden = true; }
+      root.addEventListener("mouseover", (e) => { const el = e.target.closest("[data-tip]"); if (el && el !== tipFor) showTip(el); });
+      root.addEventListener("mouseout", (e) => { const el = e.target.closest("[data-tip]"); if (el && !el.contains(e.relatedTarget)) hideTip(); });
+      root.addEventListener("focusin", (e) => { const el = e.target.closest?.("[data-tip]"); if (el) showTip(el); });
+      root.addEventListener("focusout", (e) => { if (e.target.closest?.("[data-tip]")) hideTip(); });
+      window.addEventListener("scroll", hideTip, true);
+      window.addEventListener("resize", hideTip);
+
+      function issuesHtml(isNew) {
+        const c = isNew ? null : curChannel();
+        if (!c || !c.warnings.length) return "";
+        return `<div class="cv-issues" role="group" aria-label="Cần xử lý"><div class="cv-issues-h">${icon("alert")}<strong>Cần xử lý (${c.warnings.length})</strong><span>Cập nhật sau khi bạn lưu</span></div>
+          <ul>${c.warnings.map((x) => `<li><button type="button" data-fix="${esc(x.field)}">${fieldLabel(x.field) ? `<b>${esc(fieldLabel(x.field))}</b>` : ""}${esc(x.message)}<span>Đi tới ô</span></button></li>`).join("")}</ul></div>`;
+      }
+
+      function proxyBlock(isNew, raw, d) {
+        const c = isNew ? null : curChannel();
+        const has = !!(c && c.proxyPassSet);
+        const info = c && c.proxy ? `<div class="cv-pxinfo">${proxyBadge(c)}${has ? `<span class="cv-px ok">Đã lưu user ${esc(c.proxyUser || "")}</span>` : '<span class="cv-px bad">Chưa có user/mật khẩu</span>'}</div>` : "";
+        return `<div class="cv-proxy">${fieldBox(S.fieldByKey("proxy"), raw.proxy, "cvf-", false)}${info}
+          <div class="form-row"><div class="form-group"><label for="cvf-proxyUser">User proxy</label><input type="text" id="cvf-proxyUser" data-k="proxyUser" class="mono" value="${esc(raw.proxyUser || "")}" placeholder="${has ? "Để trống = giữ nguyên" : "Tên đăng nhập proxy"}" autocomplete="off" spellcheck="false" /></div>
+            <div class="form-group"><label for="cvf-proxyPass">Mật khẩu proxy</label><input type="password" id="cvf-proxyPass" data-k="proxyPass" class="mono" value="${esc(raw.proxyPass || "")}" placeholder="${has ? "Để trống = giữ nguyên" : "Mật khẩu proxy"}" autocomplete="new-password" spellcheck="false" /></div></div>
+          ${has ? `<label class="cv-chk cv-clearpx"><input type="checkbox" id="cvf-clearProxyAuth" /><span>Xóa user/mật khẩu proxy đã lưu</span></label>` : ""}
+          <div class="cv-help">Mật khẩu được mã hóa trên máy chủ và không hiển thị lại. App trên máy chạy kênh sẽ dùng luôn, không phải nhập lại.</div></div>`;
+      }
       function formBody(isNew) {
         const d = st.draft, raw = d.raw, mode = raw.renderMode || "topTransparent";
         const core = (k) => S.fieldByKey(k);
         const modeFs = S.modeFields(mode).filter((f) => f.section === "mode");
         const modeInfo = S.MODES.find((m) => m.id === mode);
         return `
+          ${issuesHtml(isNew)}
           ${isNew && admin ? `<div class="form-group"><label for="cv-owner">Người dùng sở hữu kênh</label><select id="cv-owner">${st.data.users.map((u) => `<option value="${u.id}"${u.id === d.userId ? " selected" : ""}>${esc(u.display_name || u.username)} (@${esc(u.username)})</option>`).join("")}</select></div>` : ""}
           ${fieldBox(core("name"), raw.name, "cvf-", false)}
           <div class="form-group"><label for="cv-mach">Máy chạy kênh này</label><select id="cv-mach">${machineOptions(d.userId, d.machineId)}</select><div class="cv-help">App trên máy này sẽ lấy cấu hình của kênh.</div></div>
@@ -318,13 +385,13 @@
             ${fieldBox(core("monetized"), raw.monetized, "cvf-", false)}
           </div>
           ${fieldBox(core("channelUrl"), raw.channelUrl, "cvf-", false)}
-          ${fieldBox(core("proxy"), raw.proxy, "cvf-", false)}
+          ${proxyBlock(isNew, raw, d)}
           <div class="cv-sep">Cách render</div>
           ${fieldBox(core("renderMode"), mode, "cvf-", false)}
           ${modeInfo ? `<div class="cv-help" style="margin:-8px 0 12px">${esc(modeInfo.help)}</div>` : ""}
           ${mode === "composer" ? fieldBox(core("presetName"), raw.presetName, "cvf-", false) : ""}
           ${modeFs.length ? `<div class="form-row cv-modegrid">${modeFs.map((f) => fieldBox(f, raw[f.key], "cvf-", true)).join("")}</div>` : `<div class="cv-help">Kiểu này không có thông số riêng.</div>`}
-          <div class="cv-note">${icon("lock")}<span>Tài khoản Gmail, mật khẩu và user/mật khẩu proxy chỉ nhập trong app VidMaster, không lưu trên web. Đường dẫn file (ảnh khung, hiệu ứng…) là đường dẫn trên máy chạy kênh.</span></div>`;
+          <div class="cv-note">${icon("lock")}<span>Tài khoản Gmail, mật khẩu và 2FA chỉ nhập trong app VidMaster, không lưu trên web. Đường dẫn file (ảnh khung, hiệu ứng…) là đường dẫn trên máy chạy kênh.</span></div>`;
       }
       function renderCfg(isNew) {
         const c = curChannel();
@@ -345,10 +412,12 @@
           e.preventDefault(); sync();
           const out = typed(d.raw);
           // Chỉ gửi tham số của kiểu đang chọn; tham số của kiểu khác giữ nguyên trên server
-          const keepK = new Set([...S.CORE_KEYS, "name", ...S.modeFields(d.raw.renderMode).map((f) => f.key)]);
+          const keepK = new Set([...S.CORE_KEYS, "name", "proxyUser", "proxyPass", ...S.modeFields(d.raw.renderMode).map((f) => f.key)]);
           for (const k of Object.keys(out)) if (!keepK.has(k)) delete out[k];
           if (d.raw.renderMode !== "composer") delete out.presetName;
           out.machineId = d.machineId || null;
+          if (!out.proxyUser) delete out.proxyUser; if (!out.proxyPass) delete out.proxyPass;
+          if ($id("cvf-clearProxyAuth")?.checked) out.clearProxyAuth = true;
           const btn = $id("cv-save"); busyBtn(btn, true, "Đang lưu…");
           try {
             let saved;
@@ -623,13 +692,13 @@
         function pickSheet(name) {
           const ws = imp.wb.Sheets[name];
           const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false, blankrows: true });
-          const san = S.sanitizeRows(rows);
+          const san = S.sanitizeRows(rows, { keepProxyAuth: true }); // giữ user/mật khẩu proxy để máy chủ mã hóa; cột tài khoản (tk) vẫn bị bỏ
           imp.rows = san.ok ? san.rows : null; imp.firstRowNo = san.firstRowNo || 1; imp.sanitized = san; invalidate();
           if (!san.ok) return setResult(`<div class="cv-note err">${icon("alert")}<span>Tab “${esc(name)}” không có cột “Tên kênh”. Chọn tab khác.</span></div>`);
           const r = S.rowsToInputs(san.rows, san.firstRowNo);
           const notes = [];
           if (san.dropped.length) notes.push(`Bỏ cột chứa tài khoản: ${san.dropped.map(esc).join(", ")}`);
-          if (san.proxyStripped) notes.push(`Đã bỏ user/mật khẩu proxy ở ${san.proxyStripped} dòng (chỉ giữ host:port)`);
+          if (san.proxyStripped) notes.push(`Tìm thấy user/mật khẩu proxy ở ${san.proxyStripped} dòng: sẽ được lưu mã hóa trên máy chủ`);
           if (san.proxyUnreadable) notes.push(`${san.proxyUnreadable} proxy không đọc được nên để trống`);
           const ign = r.header.ignored.filter((x) => x.kind !== "secret");
           setResult(`<div class="cv-found"><strong>${r.items.length} kênh</strong> trong tab “${esc(name)}” · nhận ${r.header.mapped.length} cột
@@ -717,6 +786,21 @@
         try { await api(`/api/channel-configs/${c.id}`, { method: "DELETE" }); toast("Đã xóa kênh"); st.sel.delete(c.id); if (st.cur && st.cur.id === c.id) { st.cur = null; st.dirty = false; st.draft = null; renderSide(); } await load(); } catch (e) { toast(e.message, "error"); }
       }
       root.addEventListener("click", async (e) => {
+        // Bấm một cảnh báo trong hộp "Cần xử lý": nhảy tới đúng ô và nháy sáng
+        const fx = e.target.closest("[data-fix]");
+        if (fx) {
+          const el = $id("cvf-" + fx.dataset.fix);
+          if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.focus({ preventScroll: true }); el.classList.add("cv-flash"); setTimeout(() => el.classList.remove("cv-flash"), 1600); }
+          return;
+        }
+        const gw = e.target.closest(".cv-gwarn");
+        if (gw) {
+          hideTip();
+          const k = (gw.dataset.tip || "").slice(2);
+          const first = visibleRows().find((c) => (c.machineId || "__none") === k && c.warnings.length);
+          if (first) selectChannel(first.id);
+          return;
+        }
         // Công tắc bật/tắt ngay trong danh sách
         const sw = e.target.closest('[data-act="toggle"]');
         if (sw) { const c = byId(Number(sw.dataset.id)); if (c) toggle(c, sw); return; }
@@ -757,6 +841,8 @@
         if (row && !e.target.closest("a, input, button, label, select")) return selectChannel(Number(row.dataset.id));
       });
       root.addEventListener("keydown", (e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target.matches(".cv-warn, .cv-gwarn")) { e.preventDefault(); e.stopPropagation(); e.target.click(); return; }
+        if (e.key === "Escape" && tipFor) { hideTip(); return; }
         if ((e.key === "Enter" || e.key === " ") && e.target.matches("tr.cv-row")) { e.preventDefault(); selectChannel(Number(e.target.dataset.id)); }
       });
       // Esc đóng khung chi tiết (chỉ khi không có hộp thoại nào đang mở; chạy ở pha bắt để thấy trạng thái TRƯỚC khi Esc đóng hộp thoại)

@@ -162,17 +162,23 @@
     let scheme = "http";
     const m = s.match(/^([a-z][a-z0-9+.-]*):\/\/(.*)$/i);
     if (m) { scheme = m[1].toLowerCase(); s = m[2]; }
-    let hasAuth = false, host, port;
+    let hasAuth = false, host, port, user = "", pass = "";
     const at = s.lastIndexOf("@");
-    if (at >= 0) { hasAuth = true; s = s.slice(at + 1); }
+    if (at >= 0) {
+      hasAuth = true;
+      const auth = s.slice(0, at), i = auth.indexOf(":");
+      const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
+      user = dec(i < 0 ? auth : auth.slice(0, i)); pass = i < 0 ? "" : dec(auth.slice(i + 1));
+      s = s.slice(at + 1);
+    }
     const p = s.split(":");
     if (p.length < 2 || p.length > 4) return null;
     host = p[0]; port = p[1];
-    if (p.length > 2) hasAuth = true;
+    if (p.length > 2) { hasAuth = true; user = p[2] || ""; pass = p.slice(3).join(":"); }
     if (!/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(host)) return null;
     if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return null;
     if (!/^(http|https|socks4|socks5|socks5h)$/.test(scheme)) return null;
-    return { scheme, host, port, hasAuth, url: `${scheme}://${host}:${port}` };
+    return { scheme, host, port, hasAuth, user, pass, url: `${scheme}://${host}:${port}` };
   }
 
   const BAD_NAME_CHARS = /[\\/:*?"<>|\u0000-\u001f]/;
@@ -236,7 +242,7 @@
       case "proxy": {
         const p = splitProxy(raw);
         if (!p) return { error: "không đọc được (dạng socks5://host:port)" };
-        return p.hasAuth ? { value: p.url, note: "đã bỏ user/mật khẩu proxy (nhập trong app)" } : { value: p.url };
+        return p.hasAuth ? { value: p.url, note: "user/mật khẩu proxy được tách riêng và lưu mã hóa" } : { value: p.url };
       }
       case "path": case "text": {
         const v = String(raw).trim();
@@ -338,7 +344,7 @@
   const cellStr = (v) => String(v ?? "");
 
   /** Cắt bí mật khỏi bảng TRƯỚC khi gửi lên server: bỏ cột tài khoản, bỏ user/mật khẩu proxy. Giữ nguyên số dòng. */
-  function sanitizeRows(rows) {
+  function sanitizeRows(rows, opts = {}) {
     const hIdx = findHeaderRow(rows);
     if (hIdx < 0) return { ok: false, rows: [], firstRowNo: 1, dropped: [], proxyStripped: 0, proxyUnreadable: 0 };
     const map = mapColumns(rows, hIdx);
@@ -347,6 +353,7 @@
     const proxyCol = has(map.cols, "proxy") ? map.cols.proxy : -1;
     const start = Math.max(0, hIdx - 1);
     let stripped = 0, unreadable = 0;
+    const auth = new Map(); // chỉ số dòng trong `rows` trả về -> { user, pass }
     const out = [];
     for (let r = start; r < rows.length; r++) {
       const src = Array.isArray(rows[r]) ? rows[r] : [];
@@ -355,13 +362,17 @@
       if (proxyCol >= 0 && r > hIdx && row[proxyCol] && row[proxyCol].trim()) {
         const p = splitProxy(row[proxyCol]);
         if (!p) { row[proxyCol] = ""; unreadable++; }
-        else { if (p.hasAuth) stripped++; row[proxyCol] = p.url; }
+        else {
+          if (p.hasAuth && p.user) { stripped++; auth.set(out.length, { user: p.user, pass: p.pass }); }
+          // keepProxyAuth: giữ nguyên chuỗi gốc (có user/mật khẩu) để gửi lên server; server tách và mã hóa
+          row[proxyCol] = opts.keepProxyAuth ? row[proxyCol].trim() : p.url;
+        }
       }
       while (row.length && row[row.length - 1].trim() === "") row.pop();
       out.push(row);
     }
     while (out.length && out[out.length - 1].length === 0) out.pop();
-    return { ok: true, rows: out, firstRowNo: start + 1, dropped, proxyStripped: stripped, proxyUnreadable: unreadable };
+    return { ok: true, rows: out, firstRowNo: start + 1, dropped, proxyStripped: stripped, proxyUnreadable: unreadable, auth };
   }
 
   /** Bảng -> danh sách { rowNo, raw } (chỉ các khóa có cột). firstRowNo = số dòng gốc của rows[0] (để báo lỗi đúng dòng). */

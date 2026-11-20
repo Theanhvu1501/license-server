@@ -54,6 +54,11 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (machine_id) REFERENCES machines(machine_id) ON DELETE SET NULL)`);
+    // User/mật khẩu proxy của kênh: mật khẩu MÃ HÓA (AES-256-GCM), không bao giờ trả về trình duyệt; chỉ giao cho app của đúng máy.
+    for (const [col, type] of [["proxy_user", "TEXT"], ["proxy_pass_enc", "TEXT"]]) {
+      const have = (await all("SELECT name FROM pragma_table_info('channel_configs')")).map((r) => r.name);
+      if (!have.includes(col)) await run(`ALTER TABLE channel_configs ADD COLUMN ${col} ${type}`);
+    }
     await run("CREATE UNIQUE INDEX IF NOT EXISTS uq_chcfg_name ON channel_configs(user_id, name COLLATE NOCASE)");
     await run("CREATE INDEX IF NOT EXISTS idx_chcfg_machine ON channel_configs(machine_id)");
     // Danh sách video của kênh + trạng thái (thay cho tab riêng của từng kênh trong Sheet: cột A url, B tải/render, C upload).
@@ -161,17 +166,34 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const rows = await all("SELECT user_id, gpm_profile_id FROM channel_configs WHERE gpm_profile_id IS NOT NULL GROUP BY user_id, gpm_profile_id HAVING COUNT(*) > 1");
     return new Set(rows.map((r) => `${r.user_id}:${r.gpm_profile_id}`));
   }
-  const present = (row, dups) => {
+  // host:port (chữ thường) của một URL proxy, để ghép với kho proxy của nhà cung cấp
+  const hostPortOf = (url) => { const p = S.splitProxy(url); return p ? `${p.host}:${p.port}`.toLowerCase() : ""; };
+  async function expiryMap() {
+    const rows = await all("SELECT addr, MAX(expires_at) AS e FROM provider_proxies WHERE expires_at IS NOT NULL GROUP BY addr");
+    return new Map(rows.map((r) => [String(r.addr).toLowerCase(), r.e]));
+  }
+  const daysLeft = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? Math.ceil((t - Date.now()) / 86400000) : null; };
+  const maskUser = (u) => (u ? String(u).slice(0, 2) + "***" : "");
+  const present = (row, dups, exp = new Map()) => {
     const rec = rowToRec(row);
     const warnings = S.checkChannel(rec);
+    // Hạn proxy lấy từ nhà cung cấp đã kết nối (ghép theo ip:port), giống cột "hết hạn" của proxy trong Giám sát
+    const hp = rec.proxy ? hostPortOf(rec.proxy) : "";
+    const proxyExpiresAt = hp ? exp.get(hp) || null : null;
+    const proxyDaysLeft = proxyExpiresAt ? daysLeft(proxyExpiresAt) : null;
+    if (rec.proxy && rec.enabled && proxyDaysLeft !== null) {
+      if (proxyDaysLeft <= 0) warnings.push({ field: "proxy", message: "Proxy đã hết hạn" });
+      else if (proxyDaysLeft <= 3) warnings.push({ field: "proxy", message: `Proxy chỉ còn ${proxyDaysLeft} ngày` });
+    }
+    if (rec.proxy && rec.enabled && !row.proxy_pass_enc) warnings.push({ field: "proxy", message: "Proxy chưa có user/mật khẩu (nhập ở khung này hoặc trong app)" });
     if (rec.gpmProfileId && dups.has(`${rec.userId}:${rec.gpmProfileId}`)) warnings.push({ field: "gpmProfileId", message: "Trùng GPM Profile ID với một kênh khác" });
-    return { ...rec, ownerUsername: row.owner_username || "", ownerName: row.owner_name || "", machineNote: row.machine_note || "", machineHostname: row.machine_hostname || "", warnings };
+    return { ...rec, proxyUser: maskUser(row.proxy_user), proxyPassSet: !!row.proxy_pass_enc, proxyExpiresAt, proxyDaysLeft, ownerUsername: row.owner_username || "", ownerName: row.owner_name || "", machineNote: row.machine_note || "", machineHostname: row.machine_hostname || "", warnings };
   };
   const SELECT_JOIN = `SELECT c.*, u.username AS owner_username, u.display_name AS owner_name, m.note AS machine_note, m.hostname AS machine_hostname
     FROM channel_configs c JOIN users u ON u.id = c.user_id LEFT JOIN machines m ON m.machine_id = c.machine_id`;
   async function one(id) {
     const row = await get(`${SELECT_JOIN} WHERE c.id = ?`, [id]);
-    return row ? present(row, await dupSet()) : null;
+    return row ? present(row, await dupSet(), await expiryMap()) : null;
   }
 
   app.get("/api/channel-configs", authenticate, needRead, guard(async (req, res) => {
@@ -181,12 +203,12 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (req.query.machineId === "none") where.push("c.machine_id IS NULL");
     else if (typeof req.query.machineId === "string" && req.query.machineId) { where.push("c.machine_id = ?"); params.push(req.query.machineId.slice(0, 200)); }
     const rows = await all(`${SELECT_JOIN} ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY c.name COLLATE NOCASE LIMIT 2000`, params);
-    const dups = await dupSet();
+    const dups = await dupSet(), exp = await expiryMap();
     const machineRows = await all(req.ch.all
       ? "SELECT machine_id, user_id, note, hostname, status, last_seen_at, app_version FROM machines ORDER BY created_at"
       : "SELECT machine_id, user_id, note, hostname, status, last_seen_at, app_version FROM machines WHERE user_id = ? ORDER BY created_at", req.ch.all ? [] : [req.ch.userId]);
     const machines = machineRows.map((m) => ({ ...m, online: !!isOnline(m.machine_id) }));
-    const out = { channels: rows.map((r) => present(r, dups)), machines, limits: { perUser: MAX_PER_USER, importRows: MAX_IMPORT_ROWS, clone: MAX_CLONE } };
+    const out = { channels: rows.map((r) => present(r, dups, exp)), machines, limits: { perUser: MAX_PER_USER, importRows: MAX_IMPORT_ROWS, clone: MAX_CLONE } };
     if (req.ch.all) {
       out.users = await all(`SELECT u.id, u.username, u.display_name, (SELECT COUNT(*) FROM channel_configs c WHERE c.user_id = u.id) AS channel_count
         FROM users u ORDER BY u.username COLLATE NOCASE`);
@@ -215,12 +237,40 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const count = (await get("SELECT COUNT(*) AS c FROM channel_configs WHERE user_id = ?", [owner.id])).c;
     if (count >= MAX_PER_USER) return res.status(400).json({ message: `Mỗi tài khoản tối đa ${MAX_PER_USER} kênh` });
     const rec = S.buildRecord(null, n.value);
+    const px = planProxyAuth(null, rec, body);
+    if (px && px.error) return res.status(400).json({ message: px.error });
     let id;
     try { id = await insertRec(owner.id, mm.value, rec); }
     catch (e) { if (isUnique(e)) return res.status(409).json({ message: `Tên kênh “${rec.name}” đã tồn tại` }); throw e; }
-    await audit(req, "create", owner.id, rec.name, `Tạo kênh (${rec.renderMode})`);
+    await applyProxyAuth(id, px && !px.clear ? px : null);
+    await audit(req, "create", owner.id, rec.name, `Tạo kênh (${rec.renderMode})${px && !px.clear ? "; đặt user/mật khẩu proxy" : ""}`);
     res.json(await one(id));
   }, { lock: true }));
+
+  // Quyết định việc cần làm với user/mật khẩu proxy khi tạo/sửa kênh:
+  //   { error } | null (không đổi) | { clear: true } | { user, pass }
+  // Proxy đổi sang host:port khác mà không nhập mật khẩu mới thì XÓA mật khẩu cũ (không ghép nhầm sang proxy khác).
+  function planProxyAuth(row, after, body) {
+    const pass = typeof body.proxyPass === "string" ? body.proxyPass : "";
+    const user = typeof body.proxyUser === "string" ? body.proxyUser.trim() : "";
+    if (pass || user) {
+      if (!after.proxy) return { error: "Hãy nhập Proxy tải (host:port) trước khi nhập user và mật khẩu" };
+      const u = user || row?.proxy_user || "";
+      if (!u) return { error: "Chưa nhập user proxy" };
+      if (!pass) return { error: "Chưa nhập mật khẩu proxy" };
+      if (u.length > 200 || pass.length > 500 || /[\u0000-\u001f]/.test(u + pass)) return { error: "User hoặc mật khẩu proxy không hợp lệ" };
+      return { user: u, pass };
+    }
+    if (body.clearProxyAuth === true) return row?.proxy_pass_enc ? { clear: true } : null;
+    if (row?.proxy_pass_enc && (!after.proxy || hostPortOf(after.proxy) !== hostPortOf(row.proxy))) return { clear: true };
+    return null;
+  }
+  async function applyProxyAuth(id, plan) {
+    if (!plan) return;
+    if (plan.clear) await run("UPDATE channel_configs SET proxy_user = NULL, proxy_pass_enc = NULL, version = version + 1, updated_at = ? WHERE id = ?", [nowIso(), id]);
+    else await run("UPDATE channel_configs SET proxy_user = ?, proxy_pass_enc = ?, version = version + 1, updated_at = ? WHERE id = ?", [plan.user, encryptKey(plan.pass, "proxy"), nowIso(), id]);
+  }
+  const authNote = (plan) => (plan ? (plan.clear ? "Xóa user/mật khẩu proxy" : "Đặt user/mật khẩu proxy") : "");
 
   const labelOf = (k) => (S.fieldByKey(k) ? S.fieldByKey(k).label : k);
   const show = (v) => (Array.isArray(v) ? v.join(",") : v === true ? "bật" : v === false ? "tắt" : v === undefined || v === null || v === "" ? "(trống)" : String(v));
@@ -252,12 +302,16 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const before = rowToRec(row), after = S.buildRecord(before, n.value);
     const changes = diffRec(before, after);
     const moved = (machineId || null) !== (row.machine_id || null);
-    if (!changes.length && !moved) return res.json(await one(row.id));
+    const px = planProxyAuth(row, after, body);
+    if (px && px.error) return res.status(400).json({ message: px.error });
+    if (!changes.length && !moved && !px) return res.json(await one(row.id));
     try { await updateRec(row.id, machineId, after); }
     catch (e) { if (isUnique(e)) return res.status(409).json({ message: `Tên kênh “${after.name}” đã tồn tại` }); throw e; }
+    await applyProxyAuth(row.id, px);
     const parts = changes.slice(0, 8).map((c) => `${c.label}: ${c.from} → ${c.to}`);
     if (changes.length > 8) parts.push(`… +${changes.length - 8} thay đổi`);
     if (moved) parts.push(`Máy: ${row.machine_id || "(chưa gán)"} → ${machineId || "(chưa gán)"}`);
+    if (px) parts.push(authNote(px) + (px.clear && !body.clearProxyAuth ? " (proxy đã đổi)" : ""));
     await audit(req, "update", row.user_id, after.name, parts.join("; "));
     res.json(await one(row.id));
   }, { lock: true }));
@@ -312,6 +366,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       const machineId = hasMachine ? machineByOwner.get(row.user_id) : row.machine_id;
       if (!diffRec(before, after).length && (machineId || null) === (row.machine_id || null)) continue;
       await updateRec(row.id, machineId, after);
+      await applyProxyAuth(row.id, planProxyAuth(row, after, {})); // đổi proxy hàng loạt: xóa mật khẩu của proxy cũ
       changed++;
     }
     const what = [...Object.keys(n.value).map(labelOf), ...(hasMachine ? ["Máy"] : [])].join(", ");
@@ -392,6 +447,8 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (!san.ok) { res.status(400).json({ message: "Không thấy cột “Tên kênh” ở đầu bảng. Kiểm tra bạn đã chọn đúng tab (thường là ⚙config)." }); return null; }
     const first = (Number(body.firstRowNo) > 0 ? Math.floor(Number(body.firstRowNo)) : 1) + (san.firstRowNo - 1);
     const parsed = S.rowsToInputs(san.rows, first);
+    const authByRow = new Map(); // số dòng gốc -> { user, pass }
+    for (const [idx, a] of san.auth || []) authByRow.set(first + idx, a);
     if (parsed.error) { res.status(400).json({ message: parsed.error }); return null; }
     if (parsed.items.length > MAX_IMPORT_ROWS) { res.status(400).json({ message: `File quá lớn: tối đa ${MAX_IMPORT_ROWS} kênh mỗi lần nhập` }); return null; }
 
@@ -408,17 +465,21 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       if (seen.has(key)) { items.push({ ...base, action: "error", errors: [`Trùng tên với dòng ${seen.get(key)} trong file`] }); continue; }
       seen.set(key, it.rowNo);
       const ex = byName.get(key);
+      const px = authByRow.get(it.rowNo) || null;
       if (ex) {
         if (mode === "skip") { items.push({ ...base, action: "skip", id: ex.id }); continue; }
         const before = rowToRec(ex), after = S.buildRecord(before, n.value);
         const changes = diffRec(before, after);
         if (machine !== undefined && (machine || null) !== (ex.machine_id || null)) changes.push({ field: "machineId", label: "Máy", from: ex.machine_id || "(chưa gán)", to: machine || "(chưa gán)" });
         base.warnings = [...base.warnings, ...S.checkChannel(after).map((w) => w.message)];
-        items.push({ ...base, action: changes.length ? "update" : "unchanged", id: ex.id, changes, _rec: after });
+        // Có user/mật khẩu mới trong file khác với đã lưu thì tính là một thay đổi (để xem trước nói đúng việc sẽ làm)
+        const changed = px && px.user && (!ex.proxy_pass_enc || ex.proxy_user !== px.user || (() => { try { return decryptKey(ex.proxy_pass_enc, "proxy") !== px.pass; } catch { return true; } })());
+        if (changed) changes.push({ field: "proxy", label: "User/mật khẩu proxy", from: ex.proxy_pass_enc ? "(đã có)" : "(chưa có)", to: "(cập nhật, lưu mã hóa)" });
+        items.push({ ...base, action: changes.length ? "update" : "unchanged", id: ex.id, changes, _rec: after, _auth: changed ? px : null, _row: ex });
       } else {
         const rec = S.buildRecord(null, n.value);
         base.warnings = [...base.warnings, ...S.checkChannel(rec).map((w) => w.message)];
-        items.push({ ...base, action: "create", _rec: rec });
+        items.push({ ...base, action: "create", _rec: rec, _auth: px && px.user && rec.proxy ? px : null });
       }
     }
     const removals = body.removeMissing === true
@@ -437,8 +498,8 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
   }
   const publicPlan = (p, dryRun) => ({
     dryRun, summary: p.summary, header: p.header, removals: p.removals,
-    sanitized: { droppedColumns: p.san.dropped, proxyCredentialsStripped: p.san.proxyStripped, proxyUnreadable: p.san.proxyUnreadable },
-    items: p.items.map(({ _rec, ...rest }) => rest),
+    sanitized: { droppedColumns: p.san.dropped, proxyCredentialsFound: p.san.proxyStripped, proxyUnreadable: p.san.proxyUnreadable },
+    items: p.items.map(({ _rec, _auth, _row, ...rest }) => rest),
   });
 
   app.post("/api/channel-configs/import", authenticate, needWrite, guard(async (req, res) => {
@@ -449,11 +510,13 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const ownerId = plan.owner.id;
     for (const it of plan.items) {
       if (it.action === "create") {
-        try { it.id = await insertRec(ownerId, plan.machine === undefined ? null : plan.machine, it._rec); }
+        try { it.id = await insertRec(ownerId, plan.machine === undefined ? null : plan.machine, it._rec); await applyProxyAuth(it.id, it._auth); }
         catch (e) { if (isUnique(e)) { it.action = "error"; it.errors = ["Tên kênh đã tồn tại"]; plan.summary.create--; plan.summary.error++; } else throw e; }
       } else if (it.action === "update") {
         const cur = await get("SELECT machine_id FROM channel_configs WHERE id = ?", [it.id]);
         await updateRec(it.id, plan.machine === undefined ? cur.machine_id : plan.machine, it._rec);
+        // Proxy đổi host:port mà file không kèm mật khẩu mới thì xóa mật khẩu cũ (không ghép nhầm sang proxy khác)
+        await applyProxyAuth(it.id, it._auth || planProxyAuth(it._row, it._rec, {}));
       }
     }
     for (const r of plan.removals) await run("DELETE FROM channel_configs WHERE id = ?", [r.id]);
@@ -470,8 +533,19 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const auth = await verifyAppToken(token);
     if (!auth.ok) return res.status(auth.code).json({ message: "Phiên đăng nhập không hợp lệ", reason: auth.reason });
     const rows = await all("SELECT * FROM channel_configs WHERE user_id = ? AND machine_id = ? ORDER BY name COLLATE NOCASE", [auth.user.id, auth.machine.machine_id]);
-    const channels = rows.map((r) => ({ ...S.toAppChannel(rowToRec(r)), webId: r.id }));
-    const revision = crypto.createHash("sha1").update(JSON.stringify(rows.map((r) => [r.id, r.version]))).digest("hex").slice(0, 16);
+    const channels = rows.map((r) => {
+      const ch = { ...S.toAppChannel(rowToRec(r)), webId: r.id };
+      // Có user/mật khẩu lưu trên web: ghép thẳng vào proxy (chỉ đi qua kết nối đã xác thực của đúng máy này)
+      if (r.proxy_pass_enc && r.proxy_user && ch.proxy) {
+        try {
+          const pass = decryptKey(r.proxy_pass_enc, "proxy");
+          const m = ch.proxy.match(/^([a-z][a-z0-9+.-]*):\/\/([^@/]+)$/i);
+          if (m) ch.proxy = `${m[1]}://${encodeURIComponent(r.proxy_user)}:${encodeURIComponent(pass)}@${m[2]}`;
+        } catch { /* đổi SECRETS_KEY: coi như chưa có mật khẩu, app dùng mật khẩu nhập trên máy nếu có */ }
+      }
+      return ch;
+    });
+    const revision = crypto.createHash("sha1").update(JSON.stringify(rows.map((r) => [r.id, r.version, !!r.proxy_pass_enc]))).digest("hex").slice(0, 16);
     res.set("ETag", `"${revision}"`).set("Cache-Control", "no-cache");
     if (req.headers["if-none-match"] === `"${revision}"`) return res.status(304).end();
     res.json({ revision, machineId: auth.machine.machine_id, channels });
