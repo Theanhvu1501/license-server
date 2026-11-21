@@ -578,7 +578,21 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
       const { machines, channels, alerts } = await loadData(req.scope);
       const acts = await loadActivity(req.scope, { onlyLive: true, limit: 300 });
       const liveTasks = (await loadTasks(req.scope, { limit: 300 })).filter((t) => t.live);
+      const batchRows = await all(`SELECT p.id, p.machine_id, p.name, p.total_days, p.current_day, p.round_no, p.cycle_days, p.warn_days, p.last_render_at, p.runs_json
+        FROM projects p JOIN machines m ON m.machine_id = p.machine_id WHERE ${scopeSql(req.scope)[0]}`, scopeSql(req.scope)[1]).catch(() => []);
+      const batchChs = batchRows.length ? await all(`SELECT project_id, scheduled_until FROM project_channels WHERE project_id IN (${batchRows.map(() => "?").join(",")})`, batchRows.map((r) => r.id)).catch(() => []) : [];
+      const parseRuns = (t) => { try { const o = JSON.parse(t); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch { return {}; } };
+      const cfgRows = await all(`SELECT c.machine_id, COUNT(*) AS n FROM channel_configs c JOIN machines m ON m.machine_id = c.machine_id WHERE ${scopeSql(req.scope)[0]} GROUP BY c.machine_id`, scopeSql(req.scope)[1]).catch(() => []);
+      const cfgCount = new Map(cfgRows.map((r) => [r.machine_id, r.n]));
       const out = machines.map((m) => {
+        const myBatches = batchRows.filter((b) => b.machine_id === m.machine_id).map((b) => {
+          const chs = batchChs.filter((c) => c.project_id === b.id), warn = Number.isFinite(Number(b.warn_days)) ? Number(b.warn_days) : 1, now = Date.now();
+          const left = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? (t - now) / 86400000 : null; };
+          const lefts = chs.map((c) => left(c.scheduled_until)).filter((x) => x !== null);
+          const runs = parseRuns(b.runs_json), running = Object.entries(runs).filter(([, r]) => r && r.status === "running").map(([k]) => k);
+          return { id: b.id, name: b.name, channels: chs.length, current_day: b.current_day || 1, total_days: b.total_days, round_no: b.round_no || 1, running,
+            out: lefts.filter((x) => x <= 0).length, soon: lefts.filter((x) => x > 0 && x <= warn).length, min_left: lefts.length ? Math.min(...lefts) : null };
+        });
         const mine = channels.filter((c) => c.machine_id === m.machine_id);
         const on = mine.filter((c) => c.enabled);
         const al = alerts.filter((a) => a.machineId === m.machine_id);
@@ -589,7 +603,8 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
           online: conns.has(m.machine_id), connected_before: !!m.last_seen_at, last_seen_at: m.last_seen_at,
           last_snapshot_at: m.last_snapshot_at, app_version: m.app_version, has_token: !!m.agent_token_hint,
           running: !!st.running, watching: !!st.watching, gpm: st.gpm ?? null,
-          channels: mine.length, channels_enabled: on.length,
+          channels: mine.length, channels_enabled: on.length, batches: myBatches,
+          mode: myBatches.length && (mine.length || cfgCount.get(m.machine_id)) ? "both" : myBatches.length ? "batch" : (mine.length || cfgCount.get(m.machine_id)) ? "auto" : "none",
           today_done: on.reduce((s, c) => s + (c.today_done || 0), 0),
           today_target: on.reduce((s, c) => s + (c.videos_per_day || 0), 0),
           alerts: { error: al.filter((a) => a.severity === "error").length, warning: al.filter((a) => a.severity === "warning").length },

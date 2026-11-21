@@ -11,6 +11,7 @@ const crypto = require("crypto");
 const S = require("./public/js/channel-schema.js");
 const { encryptKey, decryptKey } = require("./secrets");
 const YT = require("./youtube-source");
+const { cleanActionSettings, cleanActionRuns, ACTION_KINDS } = require("./batch-actions");
 
 const MAX_PER_USER = 300;
 const MAX_IMPORT_ROWS = 600;
@@ -102,9 +103,15 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       const have = (await all("SELECT name FROM pragma_table_info('projects')")).map((r) => r.name);
       if (!have.includes(col)) await run(`ALTER TABLE projects ADD COLUMN ${col} ${type} NOT NULL DEFAULT ${def}`);
     }
+    if (!(await all("SELECT name FROM pragma_table_info('projects')")).some((r) => r.name === "current_day")) await run("ALTER TABLE projects ADD COLUMN current_day INTEGER NOT NULL DEFAULT 1");
+    if (!(await all("SELECT name FROM pragma_table_info('projects')")).some((r) => r.name === "round_no")) await run("ALTER TABLE projects ADD COLUMN round_no INTEGER NOT NULL DEFAULT 1");
     if (!(await all("SELECT name FROM pragma_table_info('projects')")).some((r) => r.name === "last_render_at")) await run("ALTER TABLE projects ADD COLUMN last_render_at TEXT");
     // Cấu hình render DÙNG CHUNG của mẻ (JSON): kiểu render, độ mờ, chroma key... Đường dẫn/khóa API/proxy KHÔNG bao giờ lưu ở đây.
     if (!(await all("SELECT name FROM pragma_table_info('projects')")).some((r) => r.name === "render_json")) await run("ALTER TABLE projects ADD COLUMN render_json TEXT");
+    // Cài đặt riêng của từng hành động (render/thumb/schedule) và kết quả lần chạy gần nhất của mỗi hành động: app là nơi ghi, web chỉ xem
+    for (const col of ["actions_json", "runs_json"]) {
+      if (!(await all("SELECT name FROM pragma_table_info('projects')")).some((r) => r.name === col)) await run(`ALTER TABLE projects ADD COLUMN ${col} TEXT`);
+    }
 
     // Kênh trong dự án (bán thủ công): chỉ cần tên + GPM profile, không cần config render/URLs
     await run(`CREATE TABLE IF NOT EXISTS project_channels (
@@ -1053,10 +1060,11 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
   }
   const parseRender = (s) => { try { const o = JSON.parse(s); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch { return {}; } };
 
+  const parseObj = (t) => { try { const o = JSON.parse(t); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch { return {}; } };
   const projectToRec = (r) => ({
     id: r.id, userId: r.user_id, machineId: r.machine_id || null,
     name: r.name, description: r.description || "",
-    totalDays: r.total_days ?? 19, videosPerDay: r.videos_per_day ?? 3, cycleDays: r.cycle_days ?? r.total_days ?? 19, warnDays: r.warn_days ?? 1, lastRenderAt: r.last_render_at || null, render: parseRender(r.render_json),
+    totalDays: r.total_days ?? 19, videosPerDay: r.videos_per_day ?? 3, cycleDays: r.cycle_days ?? r.total_days ?? 19, warnDays: r.warn_days ?? 1, lastRenderAt: r.last_render_at || null, actions: cleanActionSettings(parseObj(r.actions_json)), runs: parseObj(r.runs_json), currentDay: r.current_day || 1, roundNo: r.round_no || 1, render: parseRender(r.render_json),
     createdAt: r.created_at, updatedAt: r.updated_at,
   });
   const projChToRec = (r) => ({
@@ -1356,8 +1364,8 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (!name) return res.status(400).json({ message: "Tên mẻ không được để trống" });
     const total = clampN(b.totalDays, 1, 365, 19), ts = nowIso();
     try {
-      const r = await run("INSERT INTO projects (user_id, machine_id, name, description, total_days, videos_per_day, cycle_days, warn_days, render_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        [a.user.id, a.machine.machine_id, name, String(b.description || "").slice(0, 500), total, clampN(b.videosPerDay, 1, 100, 3), clampN(b.cycleDays, 1, 365, total), clampN(b.warnDays, 0, 30, 1), JSON.stringify(cleanRender(b.render)), ts, ts]);
+      const r = await run("INSERT INTO projects (user_id, machine_id, name, description, total_days, videos_per_day, cycle_days, warn_days, render_json, actions_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        [a.user.id, a.machine.machine_id, name, String(b.description || "").slice(0, 500), total, clampN(b.videosPerDay, 1, 100, 3), clampN(b.cycleDays, 1, 365, total), clampN(b.warnDays, 0, 30, 1), JSON.stringify(cleanRender(b.render)), JSON.stringify(cleanActionSettings(b.actions)), ts, ts]);
       notify(a.user.id, a.machine.machine_id);
       res.status(201).json(await batchOut(await get("SELECT * FROM projects WHERE id = ?", [r.lastID])));
     } catch (e) { if (isUnique(e)) return res.status(409).json({ message: "Đã có mẻ tên “" + name + "”" }); throw e; }
@@ -1372,10 +1380,12 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const name = has("name") ? String(b.name).trim().slice(0, 100) : row.name;
     if (!name) return res.status(400).json({ message: "Tên mẻ không được để trống" });
     try {
-      await run("UPDATE projects SET name=?, description=?, total_days=?, videos_per_day=?, cycle_days=?, warn_days=?, render_json=?, updated_at=? WHERE id=?",
-        [name, has("description") ? String(b.description || "").slice(0, 500) : row.description, has("totalDays") ? clampN(b.totalDays, 1, 365, row.total_days) : row.total_days,
+      const curDay = has("currentDay") ? clampN(b.currentDay, 1, has("totalDays") ? clampN(b.totalDays, 1, 365, row.total_days) : row.total_days, row.current_day || 1) : Math.min(row.current_day || 1, has("totalDays") ? clampN(b.totalDays, 1, 365, row.total_days) : row.total_days);
+      await run("UPDATE projects SET current_day=?, name=?, description=?, total_days=?, videos_per_day=?, cycle_days=?, warn_days=?, render_json=?, actions_json=?, updated_at=? WHERE id=?",
+        [curDay, name, has("description") ? String(b.description || "").slice(0, 500) : row.description, has("totalDays") ? clampN(b.totalDays, 1, 365, row.total_days) : row.total_days,
           has("videosPerDay") ? clampN(b.videosPerDay, 1, 100, row.videos_per_day) : row.videos_per_day, has("cycleDays") ? clampN(b.cycleDays, 1, 365, row.cycle_days) : row.cycle_days,
-          has("warnDays") ? clampN(b.warnDays, 0, 30, row.warn_days) : row.warn_days, has("render") ? JSON.stringify(cleanRender(b.render)) : (row.render_json || "{}"), nowIso(), row.id]);
+          has("warnDays") ? clampN(b.warnDays, 0, 30, row.warn_days) : row.warn_days, has("render") ? JSON.stringify(cleanRender(b.render)) : (row.render_json || "{}"),
+          has("actions") ? JSON.stringify({ ...parseObj(row.actions_json), ...cleanActionSettings(b.actions) }) : (row.actions_json || "{}"), nowIso(), row.id]);
     } catch (e) { if (isUnique(e)) return res.status(409).json({ message: "Đã có mẻ tên “" + name + "”" }); throw e; }
     notify(a.user.id, a.machine.machine_id);
     res.json(await batchOut(await get("SELECT * FROM projects WHERE id = ?", [row.id])));
@@ -1417,11 +1427,32 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
   }, { lock: true }));
 
   // Ghi mốc "đã render xong" cho mẻ (từ lần render cuối cộng chu kỳ ra hạn render tiếp)
+  // App báo trạng thái MỘT hành động của mẻ: running | success | failed | canceled. Web chỉ xem. Mỗi hành động giữ một bản ghi (lần gần nhất).
+  app.post("/api/app/batches/:id/action-run", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const row = await myBatch(a, req.params.id);
+    if (!row) return res.status(404).json({ message: "Không tìm thấy mẻ" });
+    const kind = String(req.body && req.body.kind || "");
+    if (!ACTION_KINDS.includes(kind)) return res.status(400).json({ message: "Hành động không hợp lệ" });
+    const clean = cleanActionRuns({ [kind]: { status: req.body.status, message: req.body.message, at: req.body.at || nowIso(), day: req.body.day } });
+    if (!clean[kind]) return res.status(400).json({ message: "Trạng thái không hợp lệ" });
+    const runs = { ...parseObj(row.runs_json), ...clean };
+    await run("UPDATE projects SET runs_json = ?, updated_at = ? WHERE id = ?", [JSON.stringify(runs), nowIso(), row.id]);
+    notify(a.user.id, a.machine.machine_id);
+    res.json(await batchOut(await get("SELECT * FROM projects WHERE id = ?", [row.id])));
+  }, { lock: true }));
+
   app.post("/api/app/batches/:id/rendered", guard(async (req, res) => {
     const a = await appAuth(req, res); if (!a) return;
     const row = await myBatch(a, req.params.id);
     if (!row) return res.status(404).json({ message: "Không tìm thấy mẻ" });
-    await run("UPDATE projects SET last_render_at = ?, updated_at = ? WHERE id = ?", [nowIso(), nowIso(), row.id]);
+    // Ngày vừa render xong = rendered (nếu app gửi) hoặc current_day hiện tại. Ngày kế tiếp = +1; qua ngày cuối thì về 1 và sang vòng mới.
+    const asked = parseInt(req.body && req.body.day, 10);
+    const done = Number.isFinite(asked) && asked >= 1 ? Math.min(asked, row.total_days) : (row.current_day || 1);
+    const newRound = done >= row.total_days;
+    const nextDay = newRound ? 1 : done + 1;
+    await run("UPDATE projects SET last_render_at = ?, current_day = ?, round_no = ?, updated_at = ? WHERE id = ?",
+      [nowIso(), nextDay, newRound ? (row.round_no || 1) + 1 : (row.round_no || 1), nowIso(), row.id]);
     notify(a.user.id, a.machine.machine_id);
     res.json(await batchOut(await get("SELECT * FROM projects WHERE id = ?", [row.id])));
   }, { lock: true }));

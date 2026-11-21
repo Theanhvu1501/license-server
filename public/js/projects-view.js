@@ -71,10 +71,11 @@
             <td><strong>${esc(c.name)}</strong></td>
             <td><span class="badge ${BADGE[s.key]}">${MARK[s.key]} ${esc(s.text)}</span></td>
             <td class="muted">${c.lastTask ? esc(c.lastTask) + " · " + esc(ago(c.lastTaskAt)) : "—"}</td></tr>`).join("");
-          const dueChip = due ? `<span class="proj-chip" style="${due.overdue ? "color:var(--accent-danger)" : due.daysLeft <= 1 ? "color:var(--accent-warning)" : ""}">${icon("calendar")}${due.overdue ? "Đã tới hạn render vòng mới" : `Render vòng mới sau ${due.daysLeft} ngày`}</span>` : `<span class="proj-chip">${icon("calendar")}Chưa render lần nào</span>`;
+          const dueCls = due ? (due.overdue ? "err" : due.daysLeft <= 1 ? "amber" : "cyan") : "";
+          const dueChip = `<span class="proj-chip ${dueCls}">${icon("calendar")}${due ? (due.overdue ? "Đã tới hạn render vòng mới" : `Render vòng mới sau ${due.daysLeft} ngày`) : "Chưa render lần nào"}</span>`;
           return `<div class="proj-round"><div class="proj-rhead"><div class="proj-rinfo">
               <div class="proj-rtitle">${icon("folder")}<strong>${esc(b.name)}</strong><span class="proj-count">${(b.channels || []).length} kênh</span></div>
-              <div class="proj-chips"><span class="proj-chip">${icon("film")}${b.totalDays} ngày × ${b.videosPerDay} video/ngày</span><span class="proj-chip">${icon("bell")}Báo khi còn ≤ ${b.warnDays} ngày</span>${dueChip}</div>
+              <div class="proj-chips"><span class="proj-chip brand">${icon("film")}${b.totalDays} ngày × ${b.videosPerDay} video/ngày</span><span class="proj-chip cyan">${icon("clock")}Ngày ${b.currentDay || 1}/${b.totalDays} · vòng ${b.roundNo || 1}</span><span class="proj-chip amber">${icon("bell")}Báo khi còn ≤ ${b.warnDays} ngày</span>${dueChip}</div>
               ${b.description ? `<div class="proj-desc">${esc(b.description)}</div>` : ""}</div></div>
             ${rows ? `<div class="proj-tbl table-wrap"><table class="cv-table"><thead><tr><th>Kênh</th><th>Lịch tới</th><th>Tác vụ gần nhất</th></tr></thead><tbody>${rows}</tbody></table></div>`
               : `<div class="proj-empty">${icon("film")}<span>Mẻ chưa có kênh. Thêm kênh trong app.</span></div>`}</div>`;

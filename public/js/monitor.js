@@ -160,15 +160,15 @@
 
         return `<div class="card mon-card ${cls} ${live ? "live" : ""}" data-machine="${esc(m.machine_id)}" role="button" tabindex="0" aria-label="Xem chi tiết máy ${esc(m.note || m.machine_id)}">
           <div class="mon-card-top"><span class="dot ${m.online ? (live ? "run" : "on") : ""}"></span><span class="name">${esc(m.note || m.machine_id)}</span>
-            <span class="badge ${m.online ? "badge-success" : "badge-danger"}">${m.online ? "Online" : "Offline"}</span></div>
+            ${window.MonitorBatches.modeBadge(m)}<span class="badge ${m.online ? "badge-success" : "badge-danger"}">${m.online ? "Online" : "Offline"}</span></div>
           <div class="state-line">${stateTxt}${m.owner_name || m.owner_username ? ` · ${esc(m.owner_name || m.owner_username)}` : ""}${m.app_version ? ` · v${esc(m.app_version)}` : ""}</div>
-          <div class="mon-now">${now}</div>
-          <div>
+          <div class="mon-now">${m.mode === "batch" ? taskHtml + window.MonitorBatches.cardLines(m) : now + (m.mode === "both" ? window.MonitorBatches.cardLines(m) : "")}</div>
+          <div ${m.mode === "batch" ? 'class="hidden"' : ""}>
             <div class="meta-row" style="padding:0"><span class="l">Hôm nay</span><span class="v num">${n(m.today_done)} / ${n(m.today_target)} video</span></div>
             <div class="progress" style="margin:6px 0 0"><i style="width:${pct}%"></i></div>
           </div>
           <div class="mon-stats">
-            <div class="mini-stat"><div class="v">${m.channels_enabled}<span class="muted" style="font-size:11px">/${m.channels}</span></div><div class="l">Kênh bật</div></div>
+            <div class="mini-stat"><div class="v">${m.mode === "batch" ? (m.batches || []).length : m.channels_enabled}${m.mode === "batch" ? "" : '<span class="muted" style="font-size:11px">/' + m.channels + "</span>"}</div><div class="l">${m.mode === "batch" ? "Mẻ" : "Kênh bật"}</div></div>
             <div class="mini-stat"><div class="v" style="color:${m.alerts.error ? "var(--accent-danger)" : "inherit"}">${m.alerts.error}</div><div class="l">Lỗi</div></div>
             <div class="mini-stat"><div class="v" style="color:${m.alerts.warning ? "var(--accent-warning)" : "inherit"}">${m.alerts.warning}</div><div class="l">Cảnh báo</div></div>
           </div>
@@ -179,12 +179,14 @@
       // =================== MÀN 2: chi tiết máy ===================
       const TABS = [
         { id: "progress", label: "Tiến trình", icon: "activity" },
+        { id: "batches", label: "Mẻ", icon: "folder" },
         { id: "channels", label: "Kênh", icon: "tv" },
         { id: "alerts", label: "Cảnh báo", icon: "bell" },
         { id: "events", label: "Sự kiện", icon: "clock" },
         { id: "proxies", label: "Proxy", icon: "globe" },
       ];
 
+      const tabsFor = (m) => TABS.filter((t) => window.MonitorBatches.tabVisible(t.id, m));
       function viewDetail() {
         const m = (st.data.overview?.machines || []).find((x) => x.machine_id === st.machineId);
         if (!m) return `<button class="btn btn-secondary back" data-back>${icon("arrowLeft")}Danh sách máy</button><div class="card"><div class="empty">${icon("machine")}<strong>Không tìm thấy máy</strong>Máy có thể đã bị xóa hoặc bạn không còn quyền xem.</div></div>`;
@@ -200,11 +202,12 @@
             <span class="chip">${m.channels_enabled}/${m.channels} kênh bật</span>
             <span class="chip num">${n(m.today_done)}/${n(m.today_target)} video hôm nay</span>
             <button class="btn btn-secondary" id="mon-refresh" title="Làm mới" aria-label="Làm mới">${icon("refresh")}</button></div>
-          <div class="seg det-tabs" id="det-tabs">${TABS.map((t) => {
+          <div class="seg det-tabs" id="det-tabs">${tabsFor(m).map((t) => {
             const cnt = t.id === "alerts" ? alerts.length : t.id === "progress" ? live : 0;
-            return `<button data-t="${t.id}" class="${st.tab === t.id ? "active" : ""}">${icon(t.icon)}${t.label}${cnt ? `<span class="n">${cnt}</span>` : ""}</button>`;
+            return `<button data-t="${t.id}" class="${(tabsFor(m).some((x) => x.id === st.tab) ? st.tab : tabsFor(m)[0].id) === t.id ? "active" : ""}">${icon(t.icon)}${t.label}${cnt ? `<span class="n">${cnt}</span>` : ""}</button>`;
           }).join("")}</div>`;
-        const body = { progress: tabProgress, channels: tabChannels, alerts: tabAlerts, events: tabEvents, proxies: tabProxies }[st.tab](m);
+        const shown = tabsFor(m).some((x) => x.id === st.tab) ? st.tab : tabsFor(m)[0].id;
+        const body = { progress: tabProgress, batches: () => window.MonitorBatches.tabHtml(m, st.detail.batches, { empty, timeAgo }), channels: tabChannels, alerts: tabAlerts, events: tabEvents, proxies: tabProxies }[shown](m);
         return head + `<div id="det-body">${body}</div>`;
       }
 
@@ -323,12 +326,13 @@
           onAlertCount?.(overview.totals.alerts_error + overview.totals.alerts_warning);
           if (st.view === "detail") {
             const id = st.machineId, m = q({ machineId: id });
-            const [channels, alerts, events, proxies, activity, tasks] = await Promise.all([
+            const [channels, alerts, events, proxies, activity, tasks, batches] = await Promise.all([
               api("/api/monitor/channels" + m), api("/api/monitor/alerts" + m),
               api("/api/monitor/events" + q({ machineId: id, level: st.level, limit: 50 })),
               api("/api/monitor/proxies" + m), api("/api/monitor/activity" + m), api("/api/monitor/tasks" + m),
+              api("/api/projects" + m).catch(() => []),
             ]);
-            if (st.view === "detail" && st.machineId === id) st.detail = { channels, alerts, events, proxies, activity, tasks };
+            if (st.view === "detail" && st.machineId === id) st.detail = { channels, alerts, events, proxies, activity, tasks, batches };
           }
           st.loadedAt = Date.now();
           render();
