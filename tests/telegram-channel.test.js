@@ -34,7 +34,7 @@ async function boot({ botOk = true, sendResult = null } = {}) {
     loadAlertsFor: async () => [], getPermissions: async (role) => PERMS[role] || [], log: { error() {}, info() {} }, fetchImpl,
   });
   await tg.initDb();
-  if (botOk) { await run("INSERT INTO telegram_bot (id, token_enc, enabled) VALUES (1, ?, 1)", [encryptKey("123456:" + "A".repeat(35), "telegram")]); await tg.start(); tg.stop?.(); }
+  if (botOk) { await run("INSERT INTO telegram_bot (owner_id, token_enc, bot_username, enabled) VALUES (0, ?, 'b', 1)", [encryptKey("123456:" + "A".repeat(35), "telegram")]); await tg.start(); tg.stop?.(); }
   const user = async (id, username, role, status = "active") => run("INSERT INTO users (id, username, role, status) VALUES (?,?,?,?)", [id, username, role, status]);
   const machine = async (id, userId, note) => run("INSERT INTO machines (machine_id, user_id, note) VALUES (?,?,?)", [id, userId, note]);
   const link = async (userId, chat, o = {}) => run("INSERT INTO telegram_links (user_id, chat_id, enabled, notify_channels, seeded, created_at) VALUES (?,?,?,?,1,?)", [userId, chat, o.enabled ?? 1, o.notify ?? 1, new Date().toISOString()]);

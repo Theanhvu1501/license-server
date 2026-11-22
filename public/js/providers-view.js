@@ -23,47 +23,50 @@
   }
 
   window.ProvidersView = {
-    mount(root, { can }) {
+    // base: địa chỉ gốc API ("/api/providers" = của chính mình; "/api/admin/providers" = dùng chung). mayManage: được thêm/sửa/xóa hay chỉ xem.
+    // Trang có thể mount hai bản cùng lúc (riêng + chung) nên mọi phần tử của hộp thoại mang hậu tố theo bản.
+    mount(root, { can, base = "/api/admin/providers", mayManage = null, shared = true } = {}) {
+      const sfx = base.replace(/[^a-z]/gi, "");
       const st = { kinds: [], providers: [], open: null, proxies: {}, filter: "all", loading: false, timer: null, err: null };
 
       root.innerHTML = `<div id="pv-body"></div>`;
       const $b = root.querySelector("#pv-body");
-      const canManage = () => !!can?.("providers:manage");
+      const canManage = () => (typeof mayManage === "function" ? !!mayManage() : !!can?.("providers:manage"));
 
       // ----- modal thêm / sửa key (tạo một lần) -----
       function ensureModal() {
-        if (document.getElementById("pv-modal")) return;
+        if (document.getElementById("pv-modal-" + sfx)) return;
         document.body.insertAdjacentHTML("beforeend", `
-          <div class="modal" id="pv-modal"><div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="pv-title">
+          <div class="modal" id="pv-modal-${sfx}"><div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="pv-title-${sfx}">
             <div class="modal-header"><div class="modal-icon">${icon("globe")}</div>
-              <div class="modal-titles"><h3 id="pv-title">Thêm nhà cung cấp</h3><p id="pv-sub">Nhập API key để tự lấy ngày hết hạn proxy</p></div>
-              <button type="button" class="modal-close" id="pv-x" aria-label="Đóng">${icon("x")}</button></div>
-            <form id="pv-form" autocomplete="off"><div class="modal-body">
-              <input type="hidden" id="pv-id" />
-              <div class="form-group" id="pv-kind-wrap"><label for="pv-kind">Nhà cung cấp</label><select id="pv-kind"></select></div>
-              <div class="form-group"><label for="pv-name">Tên gọi <span class="hint">(để phân biệt, tùy chọn)</span></label><input type="text" id="pv-name" maxlength="60" placeholder="vd: proxy.vn - tài khoản chính" /></div>
-              <div class="form-group"><label for="pv-key" id="pv-key-label">API key</label><input type="password" id="pv-key" autocomplete="new-password" spellcheck="false" placeholder="Dán key từ trang quản lý của nhà cung cấp" />
-                <small class="hint-line" id="pv-key-hint"></small></div>
+              <div class="modal-titles"><h3 id="pv-title-${sfx}">Thêm nhà cung cấp</h3><p id="pv-sub-${sfx}">Nhập API key để tự lấy ngày hết hạn proxy</p></div>
+              <button type="button" class="modal-close" id="pv-x-${sfx}" aria-label="Đóng">${icon("x")}</button></div>
+            <form id="pv-form-${sfx}" autocomplete="off"><div class="modal-body">
+              <input type="hidden" id="pv-id-${sfx}" />
+              <div class="form-group" id="pv-kind-wrap-${sfx}"><label for="pv-kind-${sfx}">Nhà cung cấp</label><select id="pv-kind-${sfx}"></select></div>
+              <div class="form-group"><label for="pv-name-${sfx}">Tên gọi <span class="hint">(để phân biệt, tùy chọn)</span></label><input type="text" id="pv-name-${sfx}" maxlength="60" placeholder="vd: proxy.vn - tài khoản chính" /></div>
+              <div class="form-group"><label for="pv-key-${sfx}" id="pv-key-label-${sfx}">API key</label><input type="password" id="pv-key-${sfx}" autocomplete="new-password" spellcheck="false" placeholder="Dán key từ trang quản lý của nhà cung cấp" />
+                <small class="hint-line" id="pv-key-hint-${sfx}"></small></div>
               <div class="notice">${icon("shield")}<div>Key được mã hóa trước khi lưu và <strong>không bao giờ hiển thị lại</strong>. Chỉ dùng để đọc danh sách và ngày hết hạn proxy, hệ thống không mua, đổi hay gia hạn gì.</div></div>
             </div><div class="modal-footer">
-              <button type="button" class="btn btn-secondary" id="pv-cancel">Hủy</button>
-              <button type="submit" class="btn btn-primary" id="pv-save">Lưu và đồng bộ</button></div></form>
+              <button type="button" class="btn btn-secondary" id="pv-cancel-${sfx}">Hủy</button>
+              <button type="submit" class="btn btn-primary" id="pv-save-${sfx}">Lưu và đồng bộ</button></div></form>
           </div></div>`);
         const g = (id) => document.getElementById(id);
-        g("pv-x").onclick = g("pv-cancel").onclick = () => closeModal("pv-modal");
-        g("pv-form").addEventListener("submit", async (e) => {
+        g("pv-x-" + sfx).onclick = g("pv-cancel-" + sfx).onclick = () => closeModal("pv-modal-" + sfx);
+        g("pv-form-" + sfx).addEventListener("submit", async (e) => {
           e.preventDefault();
-          const id = g("pv-id").value, key = g("pv-key").value.trim();
+          const id = g("pv-id-" + sfx).value, key = g("pv-key-" + sfx).value.trim();
           if (!id && !key) return toast("Vui lòng nhập API key", "error");
           if (key && (key.length < 8 || /\s/.test(key))) return toast("Key không hợp lệ (quá ngắn hoặc có khoảng trắng)", "error");
-          const btn = g("pv-save"); btn.disabled = true;
+          const btn = g("pv-save-" + sfx); btn.disabled = true;
           try {
-            const body = { name: g("pv-name").value.trim() };
+            const body = { name: g("pv-name-" + sfx).value.trim() };
             if (key) body.apiKey = key;
-            if (!id) body.kind = g("pv-kind").value;
-            await api(id ? `/api/admin/providers/${encodeURIComponent(id)}` : "/api/admin/providers", { method: id ? "PUT" : "POST", body: JSON.stringify(body) });
-            g("pv-key").value = ""; // không để key nằm lại trong DOM
-            closeModal("pv-modal");
+            if (!id) body.kind = g("pv-kind-" + sfx).value;
+            await api(id ? `${base}/${encodeURIComponent(id)}` : base, { method: id ? "PUT" : "POST", body: JSON.stringify(body) });
+            g("pv-key-" + sfx).value = ""; // không để key nằm lại trong DOM
+            closeModal("pv-modal-" + sfx);
             toast(key ? "Đã lưu, đang đồng bộ..." : "Đã cập nhật");
             await load(); schedule();
           } catch (err) { toast(err.message, "error"); }
@@ -73,16 +76,16 @@
       function openModal2(p) {
         ensureModal();
         const g = (id) => document.getElementById(id);
-        g("pv-form").reset();
-        g("pv-id").value = p?.id || "";
-        g("pv-title").textContent = p ? "Sửa nhà cung cấp" : "Thêm nhà cung cấp";
-        g("pv-kind").innerHTML = st.kinds.map((k) => `<option value="${esc(k.kind)}">${esc(k.label)}</option>`).join("");
-        g("pv-kind-wrap").classList.toggle("hidden", !!p);
-        g("pv-name").value = p?.name || "";
-        g("pv-key-label").textContent = p ? "API key mới" : "API key";
-        g("pv-key-hint").textContent = p ? `Để trống nếu giữ nguyên key hiện tại (đang dùng key kết thúc …${p.key_hint}).` : "";
-        g("pv-save").textContent = p ? "Lưu" : "Lưu và đồng bộ";
-        openModal("pv-modal");
+        g("pv-form-" + sfx).reset();
+        g("pv-id-" + sfx).value = p?.id || "";
+        g("pv-title-" + sfx).textContent = p ? "Sửa nhà cung cấp" : "Thêm nhà cung cấp";
+        g("pv-kind-" + sfx).innerHTML = st.kinds.map((k) => `<option value="${esc(k.kind)}">${esc(k.label)}</option>`).join("");
+        g("pv-kind-wrap-" + sfx).classList.toggle("hidden", !!p);
+        g("pv-name-" + sfx).value = p?.name || "";
+        g("pv-key-label-" + sfx).textContent = p ? "API key mới" : "API key";
+        g("pv-key-hint-" + sfx).textContent = p ? `Để trống nếu giữ nguyên key hiện tại (đang dùng key kết thúc …${p.key_hint}).` : "";
+        g("pv-save-" + sfx).textContent = p ? "Lưu" : "Lưu và đồng bộ";
+        openModal("pv-modal-" + sfx);
       }
 
       // ----- vẽ -----
@@ -128,9 +131,11 @@
 
       function render() {
         if (st.err && !st.providers.length) { $b.innerHTML = `<div class="card"><div class="empty">${icon("alert")}<strong>Không tải được</strong>${esc(st.err)}</div></div>`; return; }
-        const head = `<div class="notice">${icon("info")}<div>Nối API của nhà cung cấp để <strong>ngày hết hạn proxy tự cập nhật</strong>. Hệ thống ghép proxy theo <code>ip:port</code> với proxy mà các máy đang dùng, rồi cảnh báo trước khi hết hạn. Đồng bộ mỗi 30 phút.</div></div>`;
+        const head = `<div class="notice">${icon("info")}<div>${shared
+          ? "Nhà cung cấp <strong>dùng chung</strong>: chỉ dùng làm dự phòng cho tài khoản không tự kết nối nhà cung cấp riêng. "
+          : "Nối API tài khoản nhà cung cấp <strong>của bạn</strong> để <strong>ngày hết hạn proxy tự cập nhật</strong>. Chỉ proxy của bạn được ghép với kho này; người khác không thấy. "}Hệ thống ghép proxy theo <code>ip:port</code> với proxy mà các máy đang dùng, rồi cảnh báo trước khi hết hạn. Đồng bộ mỗi 30 phút.</div></div>`;
         if (!st.providers.length) {
-          $b.innerHTML = head + `<div class="card"><div class="empty">${icon("globe")}<strong>Chưa kết nối nhà cung cấp nào</strong>Thêm API key của proxy.vn để bắt đầu.${canManage() ? `<div style="margin-top:14px"><button class="btn btn-primary" data-act="add">${icon("plus")}Thêm nhà cung cấp</button></div>` : ""}</div></div>`;
+          $b.innerHTML = head + `<div class="card"><div class="empty">${icon("globe")}<strong>Chưa kết nối nhà cung cấp nào</strong>Thêm API key của nhà cung cấp proxy để bắt đầu.${canManage() ? `<div style="margin-top:14px"><button class="btn btn-primary" data-act="add">${icon("plus")}Thêm nhà cung cấp</button></div>` : ""}</div></div>`;
           return;
         }
         $b.innerHTML = head + `<div class="prov-list">${st.providers.map(providerCard).join("")}</div>`;
@@ -141,7 +146,7 @@
         if (st.loading) return;
         st.loading = true;
         try {
-          const d = await api("/api/admin/providers");
+          const d = await api(base);
           st.kinds = d.kinds; st.providers = d.providers; st.err = null;
           if (st.open && !st.providers.some((p) => p.id === st.open)) st.open = null;
           if (st.open) await loadProxies(st.open);
@@ -150,7 +155,7 @@
         finally { st.loading = false; }
       }
       async function loadProxies(id) {
-        try { st.proxies[id] = await api(`/api/admin/providers/${id}/proxies`); } catch { st.proxies[id] = st.proxies[id] || []; }
+        try { st.proxies[id] = await api(`${base}/${id}/proxies`); } catch { st.proxies[id] = st.proxies[id] || []; }
       }
       // Đang có nhà cung cấp đồng bộ thì hỏi dồn dập hơn cho tới khi xong
       function schedule() {
@@ -172,11 +177,11 @@
           if (act === "toggle") { st.open = st.open === id ? null : id; st.filter = "all"; render(); if (st.open && !st.proxies[id]) { await loadProxies(id); render(); } return; }
           if (act === "pf") { st.filter = b.dataset.f; return render(); }
           if (act === "edit") return openModal2(p);
-          if (act === "sync") { await api(`/api/admin/providers/${id}/sync`, { method: "POST" }); toast("Đang đồng bộ..."); await load(); return schedule(); }
-          if (act === "toggle-enabled") { await api(`/api/admin/providers/${id}`, { method: "PUT", body: JSON.stringify({ enabled: !p.enabled }) }); toast(p.enabled ? "Đã tạm tắt" : "Đã bật lại"); return load(); }
+          if (act === "sync") { await api(`${base}/${id}/sync`, { method: "POST" }); toast("Đang đồng bộ..."); await load(); return schedule(); }
+          if (act === "toggle-enabled") { await api(`${base}/${id}`, { method: "PUT", body: JSON.stringify({ enabled: !p.enabled }) }); toast(p.enabled ? "Đã tạm tắt" : "Đã bật lại"); return load(); }
           if (act === "delete") {
             if (!(await confirmDialog({ title: "Xóa nhà cung cấp?", message: `Key và kho proxy của <strong>${esc(p.name)}</strong> sẽ bị xóa. Ngày hết hạn đã lấy từ nhà cung cấp này sẽ bị gỡ khỏi các proxy.`, confirmText: "Xóa", iconName: "trash" }))) return;
-            await api(`/api/admin/providers/${id}`, { method: "DELETE" });
+            await api(`${base}/${id}`, { method: "DELETE" });
             delete st.proxies[id]; if (st.open === id) st.open = null;
             toast("Đã xóa nhà cung cấp"); return load();
           }

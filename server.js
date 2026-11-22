@@ -19,7 +19,7 @@ app.use(cors());
 // Các API nhận khối dữ liệu lớn (nhập Excel, danh sách video, ghi trạng thái theo lô) cần giới hạn thân yêu cầu cao hơn mặc định
 // 100KB. Chỉ nâng cho đúng các đường dẫn đó VÀ chỉ khi yêu cầu có kèm Bearer token: kẻ chưa đăng nhập vẫn bị giới hạn 100KB
 // (việc đăng nhập thật sự được kiểm tra ngay sau đó trong từng route).
-const BIG_BODY = /^\/api\/(channel-configs\/(import|\d+\/videos(\/(import|action))?)|app\/(channels\/\d+\/videos|videos\/status))$/;
+const BIG_BODY = /^\/api\/(channel-configs\/(import|\d+\/videos(\/(import|action))?)|app\/(channels\/\d+\/videos|videos\/status|channel-configs(\/\d+)?))$/;
 const bigJson = express.json({ limit: "12mb" });
 app.use((req, res, next) => (BIG_BODY.test(req.path) && /^Bearer \S+$/.test(req.headers.authorization || "") ? bigJson(req, res, next) : next()));
 app.use(express.json());
@@ -47,9 +47,12 @@ const PERMISSION_CATALOG = [
   { key: "machines:activate", label: "Kích hoạt lại license", group: "Máy & License" },
 
   { key: "machines:token", label: "Đặt lại kết nối giám sát của máy", group: "Máy & License" },
-  { key: "providers:manage", label: "Quản lý nhà cung cấp proxy (API key)", group: "Hệ thống" },
+  { key: "providers:manage", label: "Quản lý nhà cung cấp proxy dùng chung (API key)", group: "Hệ thống" },
+  { key: "providers:own", label: "Tự kết nối nhà cung cấp proxy riêng của tài khoản", group: "Cấu hình kênh" },
   { key: "telegram:manage", label: "Cấu hình bot Telegram dùng chung", group: "Hệ thống" },
+  { key: "telegram:own", label: "Tự kết nối bot Telegram riêng của tài khoản", group: "Cấu hình kênh" },
   { key: "youtube:manage", label: "Cấu hình API key YouTube dùng chung", group: "Hệ thống" },
+  { key: "youtube:own", label: "Tự đặt API key YouTube riêng của tài khoản", group: "Cấu hình kênh" },
   { key: "telegram:use", label: "Nhận cảnh báo qua Telegram", group: "Giám sát" },
 
   { key: "monitor:read", label: "Giám sát: xem mọi máy, kênh, cảnh báo", group: "Giám sát" },
@@ -73,7 +76,7 @@ const PERMISSION_KEYS = new Set(ALL_PERMISSIONS);
 // để không ai tự khóa mình ra khỏi hệ thống. "user" chỉ được seed quyền ở lần tạo đầu tiên.
 const SYSTEM_ROLES = [
   { name: "admin", label: "Admin", description: "Toàn quyền hệ thống. Không thể chỉnh quyền.", permissions: [] },
-  { name: "user", label: "User", description: "Người dùng thường: xem các máy của mình.", permissions: ["machines:read:own", "monitor:read:own", "telegram:use", "channels:read:own", "channels:manage:own"] },
+  { name: "user", label: "User", description: "Người dùng thường: xem các máy của mình.", permissions: ["machines:read:own", "monitor:read:own", "telegram:use", "channels:read:own", "channels:manage:own", "youtube:own", "providers:own", "telegram:own"] },
 ];
 
 // Quyền mới thêm vào danh mục SAU khi DB đã có vai trò: cấp một lần cho vai trò hệ thống "user".
@@ -82,6 +85,9 @@ const GRANT_ONCE = [
   { id: "monitor-v1", role: "user", permissions: ["monitor:read:own"] },
   { id: "telegram-v1", role: "user", permissions: ["telegram:use"] },
   { id: "channels-v1", role: "user", permissions: ["channels:read:own", "channels:manage:own"] },
+  { id: "youtube-own-v1", role: "user", permissions: ["youtube:own"] },
+  { id: "providers-own-v1", role: "user", permissions: ["providers:own"] },
+  { id: "telegram-own-v1", role: "user", permissions: ["telegram:own"] },
 ];
 
 // ================== HELPER FUNCTIONS ==================
@@ -245,7 +251,12 @@ async function initDb() {
   await monitor.initDb();
   await providers.initDb();
   await channels.initDb();
+  // Dọn khóa YouTube mồ côi (của tài khoản đã bị xóa trước khi có bước dọn này). owner_id = 0 là khóa chung nên giữ lại.
+  await dbRun("DELETE FROM yt_keys WHERE owner_id != 0 AND owner_id NOT IN (SELECT id FROM users)");
+  await dbRun("DELETE FROM provider_proxies WHERE provider_id IN (SELECT id FROM proxy_providers WHERE owner_id != 0 AND owner_id NOT IN (SELECT id FROM users))");
+  await dbRun("DELETE FROM proxy_providers WHERE owner_id != 0 AND owner_id NOT IN (SELECT id FROM users)");
   await telegram.initDb();
+  await dbRun("DELETE FROM telegram_bot WHERE owner_id != 0 AND owner_id NOT IN (SELECT id FROM users)");
   // Quyền đã gỡ khỏi danh mục: dọn khỏi DB cho sạch (getRolePermissions vốn đã bỏ qua chúng)
   await dbRun("DELETE FROM role_permissions WHERE permission = 'proxies:update'");
 
@@ -854,6 +865,15 @@ app.delete("/api/admin/users/:id", authenticate, requirePermission("users:delete
     }
 
     await dbRun("DELETE FROM users WHERE id = ?", [id]);
+    // Khóa YouTube riêng của tài khoản không có khóa ngoại tới users (owner_id 0 là khóa chung): phải xóa tay, không thì khóa còn nằm lại mãi.
+    await dbRun("DELETE FROM yt_keys WHERE owner_id = ? AND owner_id != 0", [user.id]);
+    // Nhà cung cấp proxy riêng của tài khoản (cùng kho proxy đã đồng bộ và API key mã hóa của họ) cũng không được ở lại.
+    await dbRun("DELETE FROM provider_proxies WHERE provider_id IN (SELECT id FROM proxy_providers WHERE owner_id = ? AND owner_id != 0)", [user.id]);
+    await dbRun("DELETE FROM proxy_providers WHERE owner_id = ? AND owner_id != 0", [user.id]);
+    // Bot Telegram riêng của tài khoản (token mã hóa) và mã liên kết đang chờ cũng không được ở lại. Liên kết của họ tự xóa theo khóa ngoại tới users.
+    await dbRun("DELETE FROM telegram_bot WHERE owner_id = ? AND owner_id != 0", [user.id]);
+    await dbRun("DELETE FROM telegram_codes WHERE bot_owner_id = ? AND bot_owner_id != 0", [user.id]);
+    try { await telegram.reload(user.id); } catch { /* bot đã gỡ: không còn vòng nhận tin */ }
 
     res.json({ message: "OK" });
   } catch (err) {

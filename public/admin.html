@@ -291,11 +291,15 @@
       // ---------- Cấu hình: thêm một mục mới = thêm một dòng vào SETTINGS ----------
       // can(c): có quyền thấy mục này không. mount(root): dựng nội dung vào root, trả về { reload?, action? }.
       const SETTINGS = [
-        { id: "providers", label: "Nhà cung cấp proxy", sub: "Kết nối API để ngày hết hạn proxy tự cập nhật", icon: "globe", can: (c) => c("providers:manage"),
+        { id: "providers-own", label: "Nhà cung cấp proxy", sub: "Kết nối tài khoản nhà cung cấp proxy của riêng bạn để hạn proxy tự cập nhật", icon: "globe", can: (c) => c("providers:own") || c("providers:manage"),
+          mount: (root) => { const v = ProvidersView.mount(root, { can, base: "/api/providers", shared: false, mayManage: () => true }); return { reload: v.reload, action: { label: "Thêm nhà cung cấp", icon: "plus", run: () => v.add() } }; } },
+        { id: "providers", label: "Nhà cung cấp dùng chung", sub: "Dự phòng cho tài khoản không tự kết nối nhà cung cấp riêng", icon: "globe", can: (c) => c("providers:manage"),
           mount: (root) => { const v = ProvidersView.mount(root, { can }); return { reload: v.reload, action: { label: "Thêm nhà cung cấp", icon: "plus", run: () => v.add() } }; } },
-        { id: "telegram", label: "Thông báo Telegram", sub: "Bot dùng chung để gửi cảnh báo", icon: "bell", can: (c) => c("telegram:manage"),
+        { id: "telegram-own", label: "Thông báo Telegram", sub: "Bot Telegram của riêng bạn để nhận cảnh báo", icon: "bell", can: (c) => c("telegram:own") || c("telegram:manage"),
+          mount: (root) => TelegramView.mountBot(root, { base: "/api/telegram/bot", shared: false }) },
+        { id: "telegram", label: "Bot Telegram dùng chung", sub: "Dự phòng cho tài khoản chưa có bot riêng", icon: "bell", can: (c) => c("telegram:manage"),
           mount: (root) => TelegramView.mountAdmin(root) },
-        { id: "youtube", label: "API key YouTube", sub: "Key dùng chung để lấy danh sách video từ kênh nguồn", icon: "key", can: (c) => c("youtube:manage"),
+        { id: "youtube", label: "API key YouTube", sub: "Key của bạn và key dùng chung (dự phòng cho tài khoản chưa tự đặt key)", icon: "key", can: (c) => c("youtube:manage") || c("youtube:own"),
           mount: (root) => YoutubeKeyView.mount(root) },
       ];
       const SET_KEY = "settings_section";

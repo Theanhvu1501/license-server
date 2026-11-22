@@ -1,6 +1,8 @@
 /* Giao diện Telegram.
    - TelegramView.openMine(): hộp thoại cho MỌI người dùng: tạo mã liên kết, xem/sửa/xóa nơi nhận.
-   - TelegramView.mountAdmin(root): tab cấu hình bot dùng chung (chỉ người có quyền telegram:manage).
+   - TelegramView.mountBot(root, { base, shared }): cấu hình bot Telegram. shared=false: bot RIÊNG của tài khoản (base "/api/telegram/bot");
+     shared=true: bot dùng chung, dự phòng cho tài khoản chưa có bot riêng (base "/api/admin/telegram", chỉ quyền telegram:manage).
+   - TelegramView.mountAdmin(root): giữ lại tên cũ = mountBot cho bot dùng chung.
    Token bot chỉ được gửi lên một lần; server không bao giờ trả lại. */
 (function () {
   const REMIND = [[0, "Không nhắc lại"], [1, "Mỗi 1 giờ"], [3, "Mỗi 3 giờ"], [6, "Mỗi 6 giờ"], [12, "Mỗi 12 giờ"], [24, "Mỗi ngày"], [48, "Mỗi 2 ngày"]];
@@ -59,7 +61,7 @@
     const d = mine.data, body = document.getElementById("tg-body");
     if (!body) return;
     if (!d) { body.innerHTML = `<div class="empty small"><span class="spinner"></span></div>`; return; }
-    if (!d.bot_ready) { body.innerHTML = `<div class="empty small">${icon("bell")}<strong>Chưa bật tính năng này</strong>Quản trị viên chưa cấu hình bot Telegram. Hãy nhờ họ bật trong mục cấu hình.</div>`; return; }
+    if (!d.bot_ready) { body.innerHTML = `<div class="empty small">${icon("bell")}<strong>Chưa bật tính năng này</strong>Bạn chưa có bot Telegram nào sẵn sàng. ${d.can_own_bot ? "Hãy kết nối bot riêng của bạn ở mục <b>Cấu hình → Thông báo Telegram</b>, hoặc nhờ quản trị viên bật bot dùng chung." : "Hãy nhờ quản trị viên bật bot dùng chung."}</div>`; return; }
     body.innerHTML = `
       <div class="notice">${icon("info")}<div>Bạn chỉ nhận cảnh báo của <strong>các máy bạn được xem</strong>. Cảnh báo đang có sẵn khi liên kết sẽ không bị gửi dồn, chỉ báo những gì phát sinh mới.</div></div>
       ${d.links.length ? `<div class="tg-links">${d.links.map(linkRow).join("")}</div>` : `<div class="empty small">${icon("bell")}<strong>Chưa liên kết nơi nhận nào</strong>Tạo mã rồi gửi cho bot để bắt đầu.</div>`}
@@ -118,17 +120,18 @@
   }
 
   // ---------------------------------------------------------------- Admin: cấu hình bot
-  function mountAdmin(root) {
+  function mountBot(root, { base = "/api/admin/telegram", shared = true } = {}) {
     const st = { d: null, busy: false, timer: null };
-    root.innerHTML = `<div id="tga-body"></div>`;
-    const $b = root.querySelector("#tga-body");
+    const sfx = base.replace(/[^a-z]/gi, ""); // hai bản (riêng + chung) có thể cùng nằm trên một trang
+    root.innerHTML = `<div id="tga-body-${sfx}"></div>`;
+    const $b = root.querySelector("#tga-body-" + sfx);
     const render = () => {
       const d = st.d;
       if (!d) { $b.innerHTML = `<div class="empty small"><span class="spinner"></span></div>`; return; }
       const bot = d.bot;
       const chip = !d.configured ? '<span class="chip">Chưa cấu hình</span>' : !bot.enabled ? '<span class="chip warn">Đã tắt</span>' : bot.status === "ok" && d.polling ? '<span class="chip ok">Đang hoạt động</span>' : `<span class="chip err">${esc(bot.message || "Lỗi")}</span>`;
       $b.innerHTML = `
-        <div class="notice">${icon("info")}<div>Dùng <strong>một bot chung</strong> cho cả hệ thống. Mỗi người tự liên kết chat của mình bằng mã trong menu tài khoản, nên bạn không phải thu thập Chat ID. Mỗi người chỉ nhận cảnh báo của máy họ được xem.</div></div>
+        <div class="notice">${icon("info")}<div>${shared ? "Dùng <strong>một bot chung</strong> làm dự phòng cho tài khoản chưa có bot riêng." : "Nối <strong>bot Telegram của riêng bạn</strong>: chỉ bạn dùng, cảnh báo của bạn gửi qua bot này. Mỗi bot chỉ nối được ở một tài khoản."} ${shared ? "Mỗi người tự liên kết chat của mình bằng mã trong menu tài khoản, nên bạn không phải thu thập Chat ID." : "Bạn liên kết chat của mình bằng mã trong menu tài khoản."} Mỗi người chỉ nhận cảnh báo của máy họ được xem.</div></div>
         <div class="card prov"><div class="prov-top" style="cursor:default">
           <div class="stat-icon ${d.configured ? "orange" : ""}" style="width:40px;height:40px">${icon("bell")}</div>
           <div class="grow"><div class="prov-name">${d.configured ? `@${esc(bot.username)}` : "Bot Telegram"} ${chip}</div>
@@ -140,31 +143,31 @@
           <ol class="steps" style="margin:var(--space-md) var(--space-lg) var(--space-lg) 34px">
             <li>Mở Telegram, nhắn <b>@BotFather</b>, gửi <code>/newbot</code> và đặt tên.</li>
             <li>BotFather trả về một dòng token dạng <code>123456789:AAH…</code>. Dán token vào nút “Nhập token bot”.</li>
-            <li>Bảo mọi người mở menu tài khoản, chọn <b>Thông báo Telegram</b> và làm theo hướng dẫn.</li></ol></div>`;
+            <li>${shared ? "Bảo mọi người" : "Bạn"} mở menu tài khoản, chọn <b>Thông báo Telegram</b>, tạo mã liên kết rồi gửi mã cho bot để nhận cảnh báo.</li></ol></div>`;
     };
-    async function load() { try { st.d = await api("/api/admin/telegram"); } catch (e) { toast(e.message, "error"); } render(); }
+    async function load() { try { st.d = await api(base); } catch (e) { toast(e.message, "error"); } render(); }
 
     function ensure() {
-      if (document.getElementById("tga-modal")) return;
+      if (document.getElementById("tga-modal-" + sfx)) return;
       document.body.insertAdjacentHTML("beforeend", `
-        <div class="modal" id="tga-modal"><div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="tga-title">
-          <div class="modal-header"><div class="modal-icon">${icon("key")}</div><div class="modal-titles"><h3 id="tga-title">Token bot Telegram</h3><p>Lấy từ @BotFather</p></div>
-            <button type="button" class="modal-close" id="tga-x" aria-label="Đóng">${icon("x")}</button></div>
-          <form id="tga-form" autocomplete="off"><div class="modal-body">
-            <div class="form-group"><label for="tga-token">Token</label><input type="password" id="tga-token" autocomplete="new-password" spellcheck="false" placeholder="123456789:AAH..." /></div>
+        <div class="modal" id="tga-modal-${sfx}"><div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="tga-title-${sfx}">
+          <div class="modal-header"><div class="modal-icon">${icon("key")}</div><div class="modal-titles"><h3 id="tga-title-${sfx}">Token bot Telegram</h3><p>Lấy từ @BotFather</p></div>
+            <button type="button" class="modal-close" id="tga-x-${sfx}" aria-label="Đóng">${icon("x")}</button></div>
+          <form id="tga-form-${sfx}" autocomplete="off"><div class="modal-body">
+            <div class="form-group"><label for="tga-token-${sfx}">Token</label><input type="password" id="tga-token-${sfx}" autocomplete="new-password" spellcheck="false" placeholder="123456789:AAH..." /></div>
             <div class="notice">${icon("shield")}<div>Token được mã hóa khi lưu và <strong>không bao giờ hiển thị lại</strong>. Hệ thống kiểm tra token với Telegram trước khi lưu.</div></div>
-          </div><div class="modal-footer"><button type="button" class="btn btn-secondary" id="tga-cancel">Hủy</button><button type="submit" class="btn btn-primary" id="tga-save">Kiểm tra và lưu</button></div></form>
+          </div><div class="modal-footer"><button type="button" class="btn btn-secondary" id="tga-cancel-${sfx}">Hủy</button><button type="submit" class="btn btn-primary" id="tga-save-${sfx}">Kiểm tra và lưu</button></div></form>
         </div></div>`);
       const g = (i) => document.getElementById(i);
-      g("tga-x").onclick = g("tga-cancel").onclick = () => closeModal("tga-modal");
-      g("tga-form").addEventListener("submit", async (e) => {
+      g("tga-x-" + sfx).onclick = g("tga-cancel-" + sfx).onclick = () => closeModal("tga-modal-" + sfx);
+      g("tga-form-" + sfx).addEventListener("submit", async (e) => {
         e.preventDefault();
-        const token = g("tga-token").value.trim();
+        const token = g("tga-token-" + sfx).value.trim();
         if (!token) return toast("Vui lòng nhập token", "error");
-        const btn = g("tga-save"); btn.disabled = true;
+        const btn = g("tga-save-" + sfx); btn.disabled = true;
         try {
-          const r = await api("/api/admin/telegram", { method: "PUT", body: JSON.stringify({ token }) });
-          g("tga-token").value = ""; closeModal("tga-modal"); toast(`Đã kết nối bot @${r.bot.username}`); await load();
+          const r = await api(base, { method: "PUT", body: JSON.stringify({ token }) });
+          g("tga-token-" + sfx).value = ""; closeModal("tga-modal-" + sfx); toast(`Đã kết nối bot @${r.bot.username}`); await load();
         } catch (err) { toast(err.message, "error"); }
         finally { btn.disabled = false; }
       });
@@ -172,20 +175,22 @@
     root.addEventListener("click", async (e) => {
       const b = e.target.closest("[data-a]"); if (!b) return;
       try {
-        if (b.dataset.a === "set") { ensure(); document.getElementById("tga-token").value = ""; return openModal("tga-modal"); }
-        if (b.dataset.a === "toggle") { await api("/api/admin/telegram", { method: "PUT", body: JSON.stringify({ enabled: !st.d.bot.enabled }) }); toast(st.d.bot.enabled ? "Đã tạm tắt" : "Đã bật lại"); return load(); }
+        if (b.dataset.a === "set") { ensure(); document.getElementById("tga-token-" + sfx).value = ""; return openModal("tga-modal-" + sfx); }
+        if (b.dataset.a === "toggle") { await api(base, { method: "PUT", body: JSON.stringify({ enabled: !st.d.bot.enabled }) }); toast(st.d.bot.enabled ? "Đã tạm tắt" : "Đã bật lại"); return load(); }
         if (b.dataset.a === "del") {
           if (!(await confirmDialog({ title: "Xóa cấu hình bot?", message: "Mọi người sẽ ngừng nhận cảnh báo qua Telegram. Các liên kết được giữ nhưng tạm tắt.", confirmText: "Xóa", iconName: "trash" }))) return;
-          await api("/api/admin/telegram", { method: "DELETE" }); toast("Đã xóa cấu hình"); return load();
+          await api(base, { method: "DELETE" }); toast("Đã xóa cấu hình"); return load();
         }
       } catch (err) { toast(err.message, "error"); }
     });
     load();
     return { reload: load };
   }
+  const mountAdmin = (root) => mountBot(root, { base: "/api/admin/telegram", shared: true });
 
   window.TelegramView = {
     openMine() { ensureMine(); mine.data = null; mine.code = null; renderMine(); openModal("tg-modal"); loadMine(); },
     mountAdmin,
+    mountBot,
   };
 })();

@@ -76,6 +76,13 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     // posted_at: lúc app báo video này vừa được lên lịch/đăng. KHÔNG đặt khi nhập từ Excel (mốc nhập không phải lúc đăng), nên
     // "đã up hôm nay" chỉ đếm những gì máy thật sự làm trong ngày.
     if (!(await all("SELECT name FROM pragma_table_info('channel_videos')")).some((r) => r.name === "posted_at")) await run("ALTER TABLE channel_videos ADD COLUMN posted_at INTEGER");
+    // rendered_at: lúc app báo video này render xong (status_b chuyển sang "done" lần đầu). Dùng đếm hạn mức "đã làm hôm nay" của kênh.
+    // KHÔNG đặt khi nhập từ Excel/nhập video có sẵn (mốc nhập không phải lúc render) nên một lần nhập hàng loạt không làm kênh "đủ hôm nay".
+    if (!(await all("SELECT name FROM pragma_table_info('channel_videos')")).some((r) => r.name === "rendered_at")) {
+      await run("ALTER TABLE channel_videos ADD COLUMN rendered_at INTEGER NOT NULL DEFAULT 0");
+      // Dữ liệu cũ: video đã "done" mà mốc b_at khác mốc tạo (tức do app render, không phải nhập sẵn trạng thái done) thì lấy b_at làm lúc render.
+      await run("UPDATE channel_videos SET rendered_at = b_at WHERE status_b = 'done' AND b_at > 0 AND b_at != created_at AND rendered_at = 0");
+    }
     // API key YouTube (mã hóa). owner_id = id người dùng; 0 = khóa chung của hệ thống do admin đặt.
     await run(`CREATE TABLE IF NOT EXISTS yt_keys (owner_id INTEGER PRIMARY KEY, key_enc TEXT NOT NULL, key_hint TEXT NOT NULL, updated_at TEXT NOT NULL)`);
     await run(`CREATE TABLE IF NOT EXISTS channel_audit (
@@ -225,27 +232,46 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
   }
   // host:port (chữ thường) của một URL proxy, để ghép với kho proxy của nhà cung cấp
   const hostPortOf = (url) => { const p = S.splitProxy(url); return p ? `${p.host}:${p.port}`.toLowerCase() : ""; };
+  // Hạn proxy theo từng CHỦ: mỗi người chỉ nhìn thấy kho của nhà cung cấp của chính mình (cộng nhà cung cấp chung dùng làm dự phòng).
   async function expiryMap() {
-    const rows = await all("SELECT pp.addr, pp.ip, MAX(pp.expires_at) AS e, p.name AS prov FROM provider_proxies pp JOIN proxy_providers p ON p.id = pp.provider_id WHERE pp.expires_at IS NOT NULL GROUP BY pp.addr");
-    const byAddr = new Map(rows.map((r) => [String(r.addr).toLowerCase(), { at: r.e, prov: r.prov }]));
-    const ipCount = new Map();
-    for (const r of rows) ipCount.set(r.ip, (ipCount.get(r.ip) || 0) + 1);
-    const byIp = new Map(rows.filter((r) => ipCount.get(r.ip) === 1).map((r) => [r.ip, { at: r.e, prov: r.prov }])); // chỉ khi IP không mơ hồ
-    return { byAddr, byIp };
+    const rows = await all(`SELECT pp.addr, pp.ip, pp.expires_at AS e, p.name AS prov, p.owner_id AS owner FROM provider_proxies pp
+      JOIN proxy_providers p ON p.id = pp.provider_id WHERE pp.expires_at IS NOT NULL`);
+    const cache = new Map();
+    const forUser = (userId) => {
+      if (cache.has(userId)) return cache.get(userId);
+      // riêng trước, chung sau; trong cùng một loại lấy hạn muộn nhất
+      const best = new Map(); // addr -> { at, prov, rank, ip }
+      for (const r of rows) {
+        if (r.owner !== 0 && r.owner !== userId) continue;
+        const rank = r.owner === 0 ? 1 : 0, key = String(r.addr).toLowerCase(), cur = best.get(key);
+        if (!cur || rank < cur.rank || (rank === cur.rank && r.e > cur.at)) best.set(key, { at: r.e, prov: r.prov, rank, ip: r.ip });
+      }
+      const byAddr = new Map([...best].map(([k, v]) => [k, { at: v.at, prov: v.prov }]));
+      const ipCount = new Map();
+      for (const v of best.values()) ipCount.set(v.ip, (ipCount.get(v.ip) || 0) + 1);
+      const byIp = new Map([...best.values()].filter((v) => ipCount.get(v.ip) === 1).map((v) => [v.ip, { at: v.at, prov: v.prov }])); // chỉ khi IP không mơ hồ
+      const m = { byAddr, byIp }; cache.set(userId, m); return m;
+    };
+    return { forUser };
   }
-  const expiryOf = (exp, hp) => (hp ? exp.byAddr.get(hp) || exp.byIp.get(hp.split(":")[0]) || null : null);
+  const EMPTY_EXP = { byAddr: new Map(), byIp: new Map() };
+  const expiryOf = (exp, hp, userId) => {
+    if (!hp) return null;
+    const m = exp && exp.forUser ? exp.forUser(userId) : EMPTY_EXP;
+    return m.byAddr.get(hp) || m.byIp.get(hp.split(":")[0]) || null;
+  };
   // Trạng thái tra hạn trong bộ nhớ: addr -> { state: "searching" | "notfound", at }
   const lookups = new Map();
   const daysLeft = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? Math.ceil((t - Date.now()) / 86400000) : null; };
-  const present = (row, dups, exp = { byAddr: new Map(), byIp: new Map() }) => {
+  const present = (row, dups, exp = null) => {
     const rec = rowToRec(row);
     const warnings = S.checkChannel(rec);
     // Hạn proxy lấy từ nhà cung cấp đã kết nối (ghép theo ip:port), giống cột "hết hạn" của proxy trong Giám sát
     const hp = rec.proxy ? hostPortOf(rec.proxy) : "";
-    const live = expiryOf(exp, hp);
+    const live = expiryOf(exp, hp, row.user_id);
     const proxyExpiresAt = live ? live.at : row.proxy_exp_at || null;
     const proxyExpiryProvider = live ? live.prov : row.proxy_exp_prov || "";
-    const lk = hp ? lookups.get(hp) : null;
+    const lk = hp ? lookups.get(`${row.user_id}:${hp}`) : null;
     const proxyExpiryState = !rec.proxy ? "none" : proxyExpiresAt ? "known" : lk && lk.state === "searching" ? "searching" : lk && lk.state === "notfound" ? "notfound" : "unknown";
     const proxyDaysLeft = proxyExpiresAt ? daysLeft(proxyExpiresAt) : null;
     if (rec.proxy && rec.enabled && proxyDaysLeft !== null) {
@@ -314,36 +340,37 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     let id;
     try { id = await insertRec(owner.id, mm.value, rec); }
     catch (e) { if (isUnique(e)) return res.status(409).json({ message: `Tên kênh “${rec.name}” đã tồn tại` }); throw e; }
-    if (rec.proxy) triggerLookup(rec.proxy);
+    if (rec.proxy) triggerLookup(rec.proxy, owner.id);
     await audit(req, "create", owner.id, rec.name, `Tạo kênh (${rec.renderMode})`);
     notify(owner.id, mm.value);
     res.json(await one(id));
   }, { lock: true }));
 
   // Tra hạn proxy ở nền (không chặn người dùng): lần lượt từng nhà cung cấp đến khi gặp đúng IP.
-  async function storeFound(addr, hit) {
-    const WHERE = "proxy IS NOT NULL AND lower(CASE WHEN instr(proxy, '://') > 0 THEN substr(proxy, instr(proxy, '://') + 3) ELSE proxy END) = ?";
-    await run(`UPDATE channel_configs SET proxy_exp_at = ?, proxy_exp_prov = ? WHERE ${WHERE}`, [hit.expiresAt, hit.providerName || null, addr]);
+  async function storeFound(addr, hit, userId) {
+    const WHERE = "user_id = ? AND proxy IS NOT NULL AND lower(CASE WHEN instr(proxy, '://') > 0 THEN substr(proxy, instr(proxy, '://') + 3) ELSE proxy END) = ?";
+    await run(`UPDATE channel_configs SET proxy_exp_at = ?, proxy_exp_prov = ? WHERE ${WHERE}`, [hit.expiresAt, hit.providerName || null, userId, addr]);
     // Hạn proxy vừa tra xong: báo cho chủ các kênh dùng proxy này để web hiện hạn ngay
-    for (const r of await all(`SELECT DISTINCT user_id, machine_id FROM channel_configs WHERE ${WHERE}`, [addr])) notify(r.user_id, r.machine_id);
+    for (const r of await all(`SELECT DISTINCT user_id, machine_id FROM channel_configs WHERE ${WHERE}`, [userId, addr])) notify(r.user_id, r.machine_id);
   }
-  function triggerLookup(proxyUrl, { force = false } = {}) {
+  // userId: chủ của kênh. Trạng thái tra theo (chủ, địa chỉ): hai người dùng chung một địa chỉ proxy không dùng chung kết quả tra.
+  function triggerLookup(proxyUrl, userId, { force = false } = {}) {
     const addr = proxyUrl ? hostPortOf(proxyUrl) : "";
-    if (!addr) return;
-    const cur = lookups.get(addr);
+    if (!addr || userId == null) return;
+    const lk = `${userId}:${addr}`, cur = lookups.get(lk);
     if (cur && cur.state === "searching") return;
     if (!force && cur && cur.state === "notfound" && Date.now() - cur.at < 10 * 60000) return; // không hỏi lại dồn dập
-    lookups.set(addr, { state: "searching", at: Date.now() });
-    Promise.resolve().then(() => lookupExpiry(addr, { force })).then(async (hit) => {
-      if (hit && hit.expiresAt) { await storeFound(addr, hit); lookups.delete(addr); }
-      else lookups.set(addr, { state: "notfound", at: Date.now() });
-    }).catch((e) => { log.error("tra hạn proxy:", e?.message || e); lookups.set(addr, { state: "notfound", at: Date.now() }); });
+    lookups.set(lk, { state: "searching", at: Date.now() });
+    Promise.resolve().then(() => lookupExpiry(addr, { force, ownerId: userId })).then(async (hit) => {
+      if (hit && hit.expiresAt) { await storeFound(addr, hit, userId); lookups.delete(lk); }
+      else lookups.set(lk, { state: "notfound", at: Date.now() });
+    }).catch((e) => { log.error("tra hạn proxy:", e?.message || e); lookups.set(lk, { state: "notfound", at: Date.now() }); });
   }
   // Sau mỗi lần đồng bộ nhà cung cấp: cập nhật hạn đã biết cho mọi kênh có proxy (kể cả proxy sau đó bị gỡ khỏi kho vì hết hạn)
   async function refreshExpiries() {
     const exp = await expiryMap();
-    const rows = await all("SELECT DISTINCT proxy FROM channel_configs WHERE proxy IS NOT NULL");
-    for (const r of rows) { const hp = hostPortOf(r.proxy); const hit = expiryOf(exp, hp); if (hit) await storeFound(hp, { expiresAt: hit.at, providerName: hit.prov }); }
+    const rows = await all("SELECT DISTINCT user_id, proxy FROM channel_configs WHERE proxy IS NOT NULL");
+    for (const r of rows) { const hp = hostPortOf(r.proxy); const hit = expiryOf(exp, hp, r.user_id); if (hit) await storeFound(hp, { expiresAt: hit.at, providerName: hit.prov }, r.user_id); }
   }
 
   // Tra lại hạn proxy ngay (nút "Tra lại"): bỏ qua kho đã lưu, hỏi lần lượt từng nhà cung cấp. Chạy nền, giao diện hỏi lại sau.
@@ -351,7 +378,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const row = await findVisible(toId(req.params.id), req.ch);
     if (!row) return res.status(404).json({ message: "Không tìm thấy kênh" });
     if (!row.proxy) return res.status(400).json({ message: "Kênh chưa có proxy" });
-    triggerLookup(row.proxy, { force: true });
+    triggerLookup(row.proxy, row.user_id, { force: true });
     res.status(202).json(await one(row.id));
   }));
 
@@ -386,11 +413,11 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const changes = diffRec(before, after);
     const moved = (machineId || null) !== (row.machine_id || null);
     const proxyChanged = hostPortOf(after.proxy || "") !== hostPortOf(row.proxy || "");
-    if (!changes.length && !moved) { if (after.proxy) triggerLookup(after.proxy); return { code: 200, json: await one(row.id) }; }
+    if (!changes.length && !moved) { if (after.proxy) triggerLookup(after.proxy, row.user_id); return { code: 200, json: await one(row.id) }; }
     try { await updateRec(row.id, machineId, after); }
     catch (e) { if (isUnique(e)) return { code: 409, json: { message: `Tên kênh “${after.name}” đã tồn tại` } }; throw e; }
     if (proxyChanged) { await run("UPDATE channel_configs SET proxy_exp_at = NULL, proxy_exp_prov = NULL WHERE id = ?", [row.id]); }
-    if (after.proxy && (proxyChanged || !row.proxy_exp_at)) triggerLookup(after.proxy);
+    if (after.proxy && (proxyChanged || !row.proxy_exp_at)) triggerLookup(after.proxy, row.user_id);
     const parts = changes.slice(0, 8).map((c) => `${c.label}: ${c.from} → ${c.to}`);
     if (changes.length > 8) parts.push(`… +${changes.length - 8} thay đổi`);
     if (moved) parts.push(`Máy: ${row.machine_id || "(chưa gán)"} → ${machineId || "(chưa gán)"}`);
@@ -757,7 +784,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const w = where.join(" AND "), t = Date.now();
     let n;
     if (action === "delete") n = (await run("DELETE FROM channel_videos WHERE " + w, params)).changes;
-    else if (action === "reset") n = (await run("UPDATE channel_videos SET status_b = '', status_c = '', b_at = ?, c_at = ? WHERE " + w + " AND (status_b != '' OR status_c != '')", [t, t, ...params])).changes;
+    else if (action === "reset") n = (await run("UPDATE channel_videos SET status_b = '', status_c = '', b_at = ?, c_at = ?, rendered_at = 0 WHERE " + w + " AND (status_b != '' OR status_c != '')", [t, t, ...params])).changes;
     else n = (await run("UPDATE channel_videos SET status_c = ?, c_at = ? WHERE " + w + " AND status_b = 'done' AND status_c LIKE '❌%'", [RETRY_INTENT, t, ...params])).changes;
     await audit(req, "videos-" + action, ch.user_id, ch.name, { reset: "Làm lại từ đầu", "retry-upload": "Đăng lại", delete: "Xóa" }[action] + " " + n + " video (" + label + ")");
     notify(ch.user_id, ch.machine_id);
@@ -778,12 +805,13 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const a = await appAuth(req, res); if (!a) return;
     const ch = await appChannel(a, req.params.id);
     if (!ch) return res.status(404).json({ message: "Kênh không thuộc máy này" });
-    const m = await get("SELECT COUNT(*) AS n, COALESCE(MAX(id),0) AS mid, COALESCE(MAX(b_at),0) AS mb, COALESCE(MAX(c_at),0) AS mc FROM channel_videos WHERE channel_id = ?", [ch.id]);
-    const rev = crypto.createHash("sha1").update([m.n, m.mid, m.mb, m.mc].join(":")).digest("hex").slice(0, 16);
+    // rendered_at nằm trong mã phiên bản: client cũ (đã lưu bản sao chưa có trường này) sẽ nhận bản mới đúng một lần thay vì mãi nhận 304.
+    const m = await get("SELECT COUNT(*) AS n, COALESCE(MAX(id),0) AS mid, COALESCE(MAX(b_at),0) AS mb, COALESCE(MAX(c_at),0) AS mc, COALESCE(MAX(rendered_at),0) AS mr, COALESCE(SUM(rendered_at > 0),0) AS nr FROM channel_videos WHERE channel_id = ?", [ch.id]);
+    const rev = crypto.createHash("sha1").update([m.n, m.mid, m.mb, m.mc, m.mr, m.nr, "v2"].join(":")).digest("hex").slice(0, 16);
     res.set("ETag", '"' + rev + '"').set("Cache-Control", "no-cache");
     if (req.headers["if-none-match"] === '"' + rev + '"') return res.status(304).end();
-    const rows = await all("SELECT id, url, status_b, status_c FROM channel_videos WHERE channel_id = ? ORDER BY id", [ch.id]);
-    res.json({ serverTime: Date.now(), revision: rev, rows: rows.map((r) => ({ rowIndex: r.id, url: r.url, status: r.status_b, uploadStatus: r.status_c })) });
+    const rows = await all("SELECT id, url, status_b, status_c, rendered_at FROM channel_videos WHERE channel_id = ? ORDER BY id", [ch.id]);
+    res.json({ serverTime: Date.now(), revision: rev, rows: rows.map((r) => ({ rowIndex: r.id, url: r.url, status: r.status_b, uploadStatus: r.status_c, renderedAt: r.rendered_at || 0 })) });
   }));
 
   // Cấu hình kênh dạng đầy đủ (như web) cho màn hình Kênh trong app: chỉ các kênh của đúng tài khoản VÀ đúng máy này.
@@ -891,7 +919,9 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
         if (typeof u[field] !== "string") continue;
         const val = scrubStatus(u[field]);
         // Lần đầu một video chuyển sang "✅": ghi lại lúc đó (đếm "đã up hôm nay"); đã ✅ sẵn thì giữ mốc cũ
-        const r = field === "c" && val.startsWith("✅")
+        const r = field === "b" && val === "done"
+          ? await run("UPDATE channel_videos SET status_b = ?, b_at = ?, rendered_at = CASE WHEN status_b = 'done' AND rendered_at > 0 THEN rendered_at ELSE ? END WHERE id = ? AND b_at <= ?", [val, at, at, id, at])
+          : field === "c" && val.startsWith("✅")
           ? await run("UPDATE channel_videos SET status_c = ?, c_at = ?, posted_at = CASE WHEN status_c LIKE '✅%' THEN posted_at ELSE ? END WHERE id = ? AND c_at <= ?", [val, at, at, id, at])
           : await run("UPDATE channel_videos SET " + col + " = ?, " + atCol + " = ? WHERE id = ? AND " + atCol + " <= ?", [val, at, id, at]);
         if (r.changes) applied++; else stale++;
@@ -905,44 +935,71 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
   // MỘT khóa dùng chung cho cả hệ thống, do quản trị viên đặt ở tab Cấu hình. Mọi người dùng chỉ việc bấm "Lấy URL nguồn".
   // Khóa không bao giờ rời server: trình duyệt chỉ nhận { set, hint(4 ký tự cuối) }. Lưu mã hóa AES-256-GCM.
   // (owner_id luôn là 0; giữ cột này để không phải đổi cấu trúc bảng.)
-  const keyInfo = async () => {
-    const r = await get("SELECT key_hint, updated_at FROM yt_keys WHERE owner_id = 0");
-    return r ? { set: true, hint: r.key_hint, updatedAt: r.updated_at } : { set: false };
-  };
-  async function loadKey() {
-    const r = await get("SELECT key_enc FROM yt_keys WHERE owner_id = 0");
-    if (!r) return null;
-    // Cùng mục đích "youtube" với lúc mã hóa: khóa của mục này không giải mã được khóa của mục khác (nhà cung cấp proxy, Telegram...)
-    try { return decryptKey(r.key_enc, "youtube"); } catch { return null; } // đổi SECRETS_KEY làm khóa cũ hỏng: coi như chưa đặt
+  // Mỗi tài khoản có khóa riêng (owner_id = id người dùng). owner_id = 0 là khóa DÙNG CHUNG do quản trị viên đặt, chỉ làm dự phòng
+  // cho tài khoản chưa tự đặt khóa (không ai đột ngột mất chức năng). Khóa của người này không bao giờ lộ cho người khác, kể cả admin:
+  // giao diện chỉ nhận { set, hint(4 ký tự cuối) }.
+  const rowOf = (ownerId) => get("SELECT key_hint, updated_at FROM yt_keys WHERE owner_id = ?", [ownerId]);
+  /** Trạng thái khóa của một người dùng: ưu tiên khóa riêng, không có thì xem khóa chung. source: "own" | "shared" | null. */
+  async function keyInfo(userId) {
+    const own = userId ? await rowOf(userId) : null;
+    if (own) return { set: true, source: "own", hint: own.key_hint, updatedAt: own.updated_at };
+    const shared = await rowOf(0);
+    return shared ? { set: true, source: "shared", hint: shared.key_hint, updatedAt: shared.updated_at } : { set: false, source: null };
   }
-  const canManageKey = (req) => (req.user?.permissions || []).includes("youtube:manage");
-  const needKeyManage = (req, res, next) => (canManageKey(req) ? next() : res.status(403).json({ message: "Chỉ quản trị viên được cấu hình API key YouTube dùng chung" }));
+  /** Khóa dùng để gọi YouTube thay mặt một người dùng: khóa riêng trước, rồi khóa chung. */
+  async function loadKey(userId) {
+    for (const owner of [userId, 0]) {
+      if (owner == null) continue;
+      const r = await get("SELECT key_enc FROM yt_keys WHERE owner_id = ?", [owner]);
+      if (!r) continue;
+      // Cùng mục đích "youtube" với lúc mã hóa: khóa của mục này không giải mã được khóa của mục khác (nhà cung cấp proxy, Telegram...)
+      try { return decryptKey(r.key_enc, "youtube"); } catch { /* đổi SECRETS_KEY làm khóa này hỏng: thử khóa kế tiếp */ }
+    }
+    return null;
+  }
+  const perms = (req) => req.user?.permissions || [];
+  const canManageShared = (req) => perms(req).includes("youtube:manage");
+  const canOwnKey = (req) => canManageShared(req) || perms(req).includes("youtube:own");
+  const needOwnKey = (req, res, next) => (canOwnKey(req) ? next() : res.status(403).json({ message: "Bạn chưa được cấp quyền đặt API key YouTube" }));
+  const needSharedKey = (req, res, next) => (canManageShared(req) ? next() : res.status(403).json({ message: "Chỉ quản trị viên được cấu hình API key YouTube dùng chung" }));
+  const keyView = async (req) => ({
+    ...(await keyInfo(req.user.id)), canManage: canOwnKey(req), canManageShared: canManageShared(req),
+    shared: canManageShared(req) ? await rowOf(0).then((r) => (r ? { set: true, hint: r.key_hint } : { set: false })) : undefined,
+  });
 
-  // Ai cũng xem được TRẠNG THÁI (đã đặt hay chưa) để biết có lấy URL được không; chỉ người có quyền mới sửa.
-  app.get("/api/youtube-key", authenticate, guard(async (req, res) => {
-    const a = access(req);
-    if (!a.readAll && !a.readOwn && !canManageKey(req)) return res.status(403).json({ message: "Không có quyền" });
-    res.json({ ...(await keyInfo()), canManage: canManageKey(req) });
-  }));
-
-  app.put("/api/youtube-key", authenticate, needKeyManage, guard(async (req, res) => {
+  // Kiểm tra định dạng, thử khóa với YouTube rồi mới lưu: lưu khóa sai chỉ để đến lúc lấy URL mới biết là mất thời gian.
+  async function saveKey(req, res, ownerId, label) {
     const key = typeof req.body?.key === "string" ? req.body.key.trim() : "";
     if (!YT.validKey(key)) return res.status(400).json({ message: "API key không đúng định dạng (chỉ gồm chữ, số, - và _, dài 20 đến 80 ký tự)" });
-    // Thử khóa trước khi lưu: lưu khóa sai chỉ để đến lúc lấy URL mới biết là mất thời gian
     if (req.body?.verify !== false) {
       try { await YT.testKey({ key, fetchImpl }); }
       catch (e) { if (e instanceof YT.YtError && (e.code === "key" || e.code === "forbidden")) return res.status(400).json({ message: e.message }); /* lỗi mạng/quota: vẫn cho lưu */ }
     }
-    await run("INSERT INTO yt_keys (owner_id, key_enc, key_hint, updated_at) VALUES (0,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET key_enc=excluded.key_enc, key_hint=excluded.key_hint, updated_at=excluded.updated_at",
-      [encryptKey(key, "youtube"), key.slice(-4), nowIso()]);
-    await audit(req, "youtube-key-set", null, null, "Đặt API key YouTube dùng chung");
-    res.json({ ...(await keyInfo()), canManage: true });
-  }, { lock: true }));
+    await run("INSERT INTO yt_keys (owner_id, key_enc, key_hint, updated_at) VALUES (?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET key_enc=excluded.key_enc, key_hint=excluded.key_hint, updated_at=excluded.updated_at",
+      [ownerId, encryptKey(key, "youtube"), key.slice(-4), nowIso()]);
+    await audit(req, ownerId ? "youtube-key-set" : "youtube-key-set-shared", ownerId || null, null, "Đặt API key YouTube " + label);
+    res.json(await keyView(req));
+  }
 
-  app.delete("/api/youtube-key", authenticate, needKeyManage, guard(async (req, res) => {
+  // Trạng thái khóa của CHÍNH người đang đăng nhập (kèm khóa chung nếu họ là admin). Ai có quyền xem kênh cũng xem được để biết lấy URL được không.
+  app.get("/api/youtube-key", authenticate, guard(async (req, res) => {
+    const a = access(req);
+    if (!a.readAll && !a.readOwn && !canOwnKey(req)) return res.status(403).json({ message: "Không có quyền" });
+    res.json(await keyView(req));
+  }));
+  // Khóa riêng của tài khoản đang đăng nhập
+  app.put("/api/youtube-key", authenticate, needOwnKey, guard((req, res) => saveKey(req, res, req.user.id, "của tài khoản"), { lock: true }));
+  app.delete("/api/youtube-key", authenticate, needOwnKey, guard(async (req, res) => {
+    await run("DELETE FROM yt_keys WHERE owner_id = ?", [req.user.id]);
+    await audit(req, "youtube-key-delete", req.user.id, null, "Xóa API key YouTube của tài khoản");
+    res.json(await keyView(req));
+  }, { lock: true }));
+  // Khóa dùng chung (dự phòng cho tài khoản chưa tự đặt): chỉ quản trị viên
+  app.put("/api/youtube-key/shared", authenticate, needSharedKey, guard((req, res) => saveKey(req, res, 0, "dùng chung"), { lock: true }));
+  app.delete("/api/youtube-key/shared", authenticate, needSharedKey, guard(async (req, res) => {
     await run("DELETE FROM yt_keys WHERE owner_id = 0");
-    await audit(req, "youtube-key-delete", null, null, "Xóa API key YouTube dùng chung");
-    res.json({ ...(await keyInfo()), canManage: true });
+    await audit(req, "youtube-key-delete-shared", null, null, "Xóa API key YouTube dùng chung");
+    res.json(await keyView(req));
   }, { lock: true }));
 
   // Lấy URL video từ kênh nguồn (@handle của kênh) và thêm vào danh sách của kênh, bỏ video đã có (so theo videoId).
@@ -952,8 +1009,8 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (ch.video_source === "local") return res.status(400).json({ message: "Kênh này dùng video có sẵn trên máy, không lấy URL từ YouTube." });
     if (!String(ch.source_handle || "").trim()) return res.status(400).json({ message: "Kênh chưa điền “Nguồn kênh chính” (@handle của kênh nguồn)." });
     const sortBy = req.body?.sortBy === "newest" ? "newest" : "views";
-    const key = await loadKey();
-    if (!key) return res.status(400).json({ message: "Hệ thống chưa có API key YouTube. Quản trị viên cần thêm ở tab Cấu hình → API key YouTube.", code: "no-key" });
+    const key = await loadKey(ch.user_id);
+    if (!key) return res.status(400).json({ message: NO_KEY_MSG, code: "no-key" });
     let videos;
     try { videos = await YT.fetchSourceVideos({ key, handle: ch.source_handle, sortBy, fetchImpl }); }
     catch (e) {
@@ -980,12 +1037,13 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (e instanceof YT.YtError) return res.status(424).json({ message: e.message, code: e.code, ytStatus: e.status });
     throw e;
   };
-  const NO_KEY = { message: "Hệ thống chưa có API key YouTube. Quản trị viên cần thêm ở tab Cấu hình → API key YouTube.", code: "no-key" };
+  const NO_KEY_MSG = "Tài khoản của bạn chưa có API key YouTube. Hãy thêm ở tab Cài đặt → API key YouTube (hoặc nhờ quản trị viên đặt khóa dùng chung).";
+  const NO_KEY = { message: NO_KEY_MSG, code: "no-key" };
 
   // Số liệu YouTube (sub, view, số video) của các kênh thuộc máy này, dựa vào "Link kênh" của từng kênh.
   app.get("/api/app/youtube-stats", guard(async (req, res) => {
     const a = await appAuth(req, res); if (!a) return;
-    const key = await loadKey();
+    const key = await loadKey(a.user.id);
     if (!key) return res.status(424).json(NO_KEY);
     const rows = await all("SELECT id, name, channel_url FROM channel_configs WHERE user_id = ? AND machine_id = ? ORDER BY name COLLATE NOCASE", [a.user.id, a.machine.machine_id]);
     const withUrl = rows.filter((r) => String(r.channel_url || "").trim());
@@ -1012,7 +1070,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (ch.video_source === "local") return res.status(400).json({ message: "Kênh này dùng video có sẵn trên máy, không lấy URL từ YouTube." });
     if (!String(ch.source_handle || "").trim()) return res.status(400).json({ message: "Kênh chưa điền “Nguồn kênh chính” (@handle của kênh nguồn)." });
     const sortBy = req.body?.sortBy === "newest" ? "newest" : "views";
-    const key = await loadKey();
+    const key = await loadKey(ch.user_id);
     if (!key) return res.status(424).json(NO_KEY);
     let videos;
     try { videos = await YT.fetchSourceVideos({ key, handle: ch.source_handle, sortBy, fetchImpl }); }
@@ -1302,7 +1360,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     let id;
     try { id = await insertRec(a.user.id, a.machine.machine_id, rec); }
     catch (e) { if (isUnique(e)) return res.status(409).json({ message: "Tên kênh “" + rec.name + "” đã tồn tại" }); throw e; }
-    if (rec.proxy) triggerLookup(rec.proxy);
+    if (rec.proxy) triggerLookup(rec.proxy, a.user.id);
     await audit({ user: appActor(a) }, "create", a.user.id, rec.name, "Tạo kênh trong app (" + rec.renderMode + ")");
     notify(a.user.id, a.machine.machine_id);
     res.status(201).json(await one(id));
@@ -1335,7 +1393,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (dryRun) return res.json(publicPlan(plan, true));
     for (const it of plan.items) {
       if (it.action === "create") {
-        try { it.id = await insertRec(a.user.id, a.machine.machine_id, it._rec); if (it._rec.proxy) triggerLookup(it._rec.proxy); }
+        try { it.id = await insertRec(a.user.id, a.machine.machine_id, it._rec); if (it._rec.proxy) triggerLookup(it._rec.proxy, a.user.id); }
         catch (e) { if (isUnique(e)) { it.action = "error"; it.errors = ["Tên kênh đã tồn tại"]; plan.summary.create--; plan.summary.error++; } else throw e; }
       } else if (it.action === "update") await updateRec(it.id, a.machine.machine_id, it._rec);
     }
