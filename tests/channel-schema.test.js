@@ -157,8 +157,55 @@ test("mọi trường: khóa duy nhất, kiểu hợp lệ, trường số có m
   const keys = S.FIELDS.map((f) => f.key);
   assert.equal(new Set(keys).size, keys.length);
   for (const f of S.FIELDS) {
-    assert.ok(["name", "bool", "int", "num", "enum", "source", "hex", "hexlist", "times", "gpm", "proxy", "path", "text"].includes(f.type), f.key);
+    assert.ok(["name", "bool", "int", "num", "enum", "source", "hex", "hexlist", "times", "gpm", "proxy", "path", "text", "thumbSamples"].includes(f.type), f.key);
     if (f.type === "int" || f.type === "num") assert.ok(Number.isFinite(f.min) && Number.isFinite(f.max), f.key);
     if (f.section === "mode") assert.ok(f.modes.every((m) => S.MODE_IDS.includes(m)), f.key);
   }
+});
+
+// ---------------- AI tối ưu title + thumbnail theo kênh ----------------
+test("AI title: trường bật/tắt + rule + hình mẫu theo kênh, lưu trong params (không thêm cột DB)", () => {
+  const f = S.fieldByKey("aiTitle"); assert.ok(f); assert.equal(f.section, "mode"); assert.equal(f.type, "bool");
+  const fRule = S.fieldByKey("aiTitleRule"); assert.ok(fRule); assert.equal(fRule.type, "text");
+  const fThumb = S.fieldByKey("aiThumbRule"); assert.ok(fThumb); assert.equal(fThumb.type, "text");
+  const fSamples = S.fieldByKey("aiThumbSamples"); assert.ok(fSamples); assert.equal(fSamples.type, "thumbSamples");
+  for (const k of ["aiTopic", "aiKeywords", "aiLanguage", "aiStyle"]) assert.equal(S.fieldByKey(k), null, k + " đã bị bỏ: AI tự quyết định");
+});
+
+test("AI title: công tắc áp dụng cho MỌI kiểu render", () => {
+  for (const mode of S.MODE_IDS) assert.ok(S.modeFields(mode).map((x) => x.key).includes("aiTitle"), mode);
+});
+
+test("AI title: nhận giá trị bật/tắt và lưu vào params", () => {
+  const n = S.normalizeInput({ aiTitle: "có" });
+  assert.deepEqual(n.errors, []);
+  assert.equal(S.buildRecord(S.defaultRecord(), n.value).params.aiTitle, true);
+  assert.equal(S.buildRecord(S.defaultRecord(), S.normalizeInput({ aiTitle: "không" }).value).params.aiTitle, false);
+});
+
+test("AI config: rule và hình mẫu lưu đúng", () => {
+  const n = S.normalizeInput({ aiTitleRule: "Ngắn gọn, gây tò mò", aiThumbRule: "Màu nổi bật", aiThumbSamples: ["https://example.com/img1.jpg", "data:image/png;base64,abc"] });
+  assert.deepEqual(n.errors, []);
+  const rec = S.buildRecord(S.defaultRecord(), { name: "K1", ...n.value });
+  assert.equal(rec.params.aiTitleRule, "Ngắn gọn, gây tò mò");
+  assert.equal(rec.params.aiThumbRule, "Màu nổi bật");
+  assert.deepEqual(rec.params.aiThumbSamples, ["https://example.com/img1.jpg", "data:image/png;base64,abc"]);
+  const ch = S.toAppChannel(rec);
+  assert.equal(ch.aiTitleRule, "Ngắn gọn, gây tò mò");
+  assert.equal(ch.aiThumbRule, "Màu nổi bật");
+  assert.deepEqual(ch.aiThumbSamples, ["https://example.com/img1.jpg", "data:image/png;base64,abc"]);
+});
+
+test("AI title: runner của app nhận cờ AI ở cấp kênh (không lẫn vào cfg render); không có khóa AI nào ở đây", () => {
+  const rec = S.buildRecord(S.defaultRecord(), { name: "K1", ...S.normalizeInput({ aiTitle: true }).value });
+  const ch = S.toAppChannel(rec);
+  assert.equal(ch.aiTitle, true); assert.ok(!("aiTitle" in ch.cfg));
+  assert.ok(!JSON.stringify(ch).toLowerCase().includes("apikey"));
+  assert.equal(S.toAppChannel(S.buildRecord(S.defaultRecord(), { name: "K2" })).aiTitle, false);
+});
+
+test("AI title: kênh cũ chưa có trường AI vẫn đọc bình thường (tương thích ngược)", () => {
+  const ch = S.toAppChannel({ ...S.defaultRecord(), name: "Cu", params: { chromaColor: "22BDD6" } });
+  assert.equal(ch.aiTitle, false); assert.equal(ch.cfg.chromaColor, "22BDD6");
+  assert.equal(ch.aiTitleRule, ""); assert.equal(ch.aiThumbRule, ""); assert.deepEqual(ch.aiThumbSamples, []);
 });

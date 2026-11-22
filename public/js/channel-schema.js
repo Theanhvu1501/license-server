@@ -92,6 +92,17 @@
     F("dualFrameFramePath", "Khung viền", "path", { section: "mode", modes: ["dualFrame"], aliases: ["khung viền", "đường dẫn khung viền"] }),
     F("dualFrameFrameScale", "Phóng khung viền", "num", { section: "mode", modes: ["dualFrame"], min: 0.05, max: 5, aliases: ["phóng khung viền", "hệ số khung viền"] }),
   ];
+  // AI tối ưu title + thumbnail theo từng kênh. Khóa AI không nằm ở đây và không bao giờ do người dùng nhập.
+  // - aiTitle: bật/tắt tính năng
+  // - aiTitleRule: rule viết title (để trống = AI tự quyết định)
+  // - aiThumbRule: rule vẽ thumbnail (để trống = AI tự quyết định)
+  // - aiThumbSamples: mảng URL/base64 hình mẫu thumbnail đã có CTR tốt (tối đa 3)
+  FIELDS.push(
+    F("aiTitle", "AI tối ưu title + thumbnail", "bool", { section: "mode", modes: MODE_IDS, aliases: ["ai viết title", "ai title", "viết title bằng ai", "ai tối ưu title", "ai tối ưu title + thumbnail"], help: "Bật thì sau khi tải xong, AI đọc title và mô tả cũ để viết title mới chuẩn SEO, thu hút hơn, rồi vẽ lại thumbnail theo cùng phong cách với title mới. Lỗi thì dùng title và thumbnail gốc, upload không bị chặn." }),
+    F("aiTitleRule", "Rule viết title", "text", { section: "mode", modes: MODE_IDS, max: 500, aliases: ["rule title", "quy tắc title", "rule viết title"], help: "Mô tả cách viết title bạn muốn AI làm theo. Để trống = AI tự quyết định." }),
+    F("aiThumbRule", "Rule vẽ thumbnail", "text", { section: "mode", modes: MODE_IDS, max: 500, aliases: ["rule thumbnail", "quy tắc thumbnail", "rule vẽ thumbnail"], help: "Mô tả phong cách thumbnail bạn muốn AI vẽ theo. Để trống = AI tự quyết định." }),
+    F("aiThumbSamples", "Hình mẫu thumbnail", "thumbSamples", { section: "mode", modes: MODE_IDS, max: 3, aliases: ["hình mẫu", "ảnh mẫu", "thumbnail mẫu"], help: "Tải lên tối đa 3 hình thumbnail đã có CTR tốt. AI sẽ vẽ thumbnail mới theo phong cách tương tự." }),
+  );
   const BY_KEY = Object.fromEntries(FIELDS.map((f) => [f.key, f]));
   const fieldByKey = (k) => (has(BY_KEY, k) ? BY_KEY[k] : null);
   const CORE_KEYS = FIELDS.filter((f) => f.section === "core" && f.key !== "name").map((f) => f.key);
@@ -251,6 +262,20 @@
         if (v.length > max) return { error: `tối đa ${max} ký tự` };
         return { value: v };
       }
+      case "thumbSamples": {
+        // Mảng URL/base64 hình mẫu thumbnail (tối đa 3). Mỗi phần tử là chuỗi URL hoặc data:image/...;base64,...
+        const arr = Array.isArray(raw) ? raw : [];
+        const max = fd.max || 3;
+        const valid = arr.filter((x) => typeof x === "string" && x.trim()).slice(0, max).map((x) => x.trim());
+        // Kiểm tra định dạng: phải là URL hợp lệ hoặc data URI
+        for (const v of valid) {
+          if (!v.startsWith("data:image/") && !v.startsWith("http://") && !v.startsWith("https://")) {
+            return { error: "hình mẫu phải là URL hoặc data:image" };
+          }
+          if (v.length > 500000) return { error: "hình mẫu quá lớn (tối đa ~375KB mỗi ảnh)" };
+        }
+        return { value: valid };
+      }
       default: return { error: "kiểu trường không hỗ trợ" };
     }
   }
@@ -302,7 +327,8 @@
   function toAppChannel(rec) {
     const p = rec.params || {};
     const cfg = {};
-    for (const fd of FIELDS) if (fd.section === "mode" && fd.key !== "chromaPalette" && has(p, fd.key)) cfg[fd.key] = p[fd.key];
+    const AI_KEYS = new Set(["aiTitle", "aiTitleRule", "aiThumbRule", "aiThumbSamples"]);
+    for (const fd of FIELDS) if (fd.section === "mode" && fd.key !== "chromaPalette" && !AI_KEYS.has(fd.key) && has(p, fd.key)) cfg[fd.key] = p[fd.key];
     const slotOverrides = {};
     if (p.framePath) slotOverrides.khung = p.framePath;
     if (p.personPath) slotOverrides.anh_nguoi = p.personPath;
@@ -312,6 +338,10 @@
       renderMode: rec.renderMode || "topTransparent", cfg, proxy: rec.proxy || "", gpmProfileId: rec.gpmProfileId || "",
       postTimes: rec.postTimes || "", monetized: !!rec.monetized, channelUrl: rec.channelUrl || "", sourceHandle: rec.sourceHandle || "",
       videoSource: rec.videoSource || "download", presetName: rec.presetName || "", slotOverrides,
+      aiTitle: p.aiTitle === true,
+      aiTitleRule: p.aiTitleRule || "",
+      aiThumbRule: p.aiThumbRule || "",
+      aiThumbSamples: Array.isArray(p.aiThumbSamples) ? p.aiThumbSamples : [],
     };
     if (Array.isArray(p.chromaPalette) && p.chromaPalette.length) ch.chromaPalette = p.chromaPalette;
     return ch;
