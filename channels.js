@@ -714,6 +714,45 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     return null;
   }
 
+  // Thao tác hàng loạt trên video của MỘT kênh (web và app dùng chung): reset | retry-upload | delete, theo ids hoặc theo bộ lọc.
+  // Trả { code, json } khi lỗi đầu vào; thành công trả { code: 200, json: { changed }, action, n, label } để bên gọi ghi lịch sử.
+  async function videoAction(ch, body) {
+    const action = body?.action;
+    if (!["reset", "retry-upload", "delete"].includes(action)) return { code: 400, json: { message: "Thao tác không hợp lệ" } };
+    const where = ["channel_id = ?"], params = [ch.id];
+    let label;
+    if (Array.isArray(body.ids)) {
+      const ids = [...new Set(body.ids.map(toId).filter(Boolean))];
+      if (!ids.length) return { code: 400, json: { message: "Chưa chọn video nào" } };
+      if (ids.length > ACTION_IDS) return { code: 400, json: { message: "Mỗi lần tối đa " + ACTION_IDS + " video đã chọn. Hãy dùng bộ lọc để chọn cả nhóm." } };
+      where.push("id IN (" + ids.map(() => "?").join(",") + ")"); params.push(...ids); label = ids.length + " video đã chọn";
+    } else if (typeof body.filter === "string") {
+      const f = body.filter === "all" ? "1=1" : filterSql(body.filter);
+      if (!f) return { code: 400, json: { message: "Bộ lọc không hợp lệ" } };
+      where.push(f); label = "nhóm “" + body.filter + "”";
+    } else return { code: 400, json: { message: "Chưa chọn video" } };
+    const w = where.join(" AND "), t = Date.now();
+    let n;
+    if (action === "delete") n = (await run("DELETE FROM channel_videos WHERE " + w, params)).changes;
+    else if (action === "reset") n = (await run("UPDATE channel_videos SET status_b = '', status_c = '', b_at = ?, c_at = ?, rendered_at = 0 WHERE " + w + " AND (status_b != '' OR status_c != '')", [t, t, ...params])).changes;
+    else n = (await run("UPDATE channel_videos SET status_c = ?, c_at = ? WHERE " + w + " AND status_b = 'done' AND status_c LIKE '❌%'", [RETRY_INTENT, t, ...params])).changes;
+    return { code: 200, json: { changed: n }, action, n, label };
+  }
+  const ACTION_TEXT = { reset: "Làm lại từ đầu", "retry-upload": "Đăng lại", delete: "Xóa" };
+
+  // Nhập từ bảng (tab Excel của kênh). Dòng đầu là tiêu đề nếu là một từ như "url"/"link". Trả { code, json } (json giống nhau cho web và app).
+  async function importRows(ch, rowsIn) {
+    let rows = Array.isArray(rowsIn) ? rowsIn : null;
+    if (!rows) return { code: 400, json: { message: "Thiếu dữ liệu bảng" } };
+    if (rows.length > MAX_VIDEOS_REQ + 1) return { code: 400, json: { message: "Mỗi lần tối đa " + MAX_VIDEOS_REQ + " video" } };
+    if (rows.length && Array.isArray(rows[0]) && HEADER_WORDS.test(String(rows[0][0] ?? "").trim())) rows = rows.slice(1);
+    const p = prepare(rows.map((r) => (Array.isArray(r) ? { url: r[0], b: r[1], c: r[2] } : { url: r })));
+    if (!p.items.length) return { code: 200, json: { added: 0, existing: 0, duplicateInList: p.dup, invalid: p.invalid }, added: 0 };
+    const bad = await guardAdd(ch.id, p.items.length); if (bad) return { code: 400, json: { message: bad } };
+    const added = await insertVideos(ch.id, p.items);
+    return { code: 200, json: { added, existing: p.items.length - added, duplicateInList: p.dup, invalid: p.invalid }, added, existing: p.items.length - added };
+  }
+
   // ---- web: xem
   app.get("/api/channel-configs/:id/videos", authenticate, needRead, guard(async (req, res) => {
     const ch = await findVisible(toId(req.params.id), req.ch);
@@ -750,45 +789,23 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
   app.post("/api/channel-configs/:id/videos/import", authenticate, needWrite, guard(async (req, res) => {
     const ch = await findVisible(toId(req.params.id), req.ch);
     if (!ch) return res.status(404).json({ message: "Không tìm thấy kênh" });
-    let rows = Array.isArray(req.body?.rows) ? req.body.rows : null;
-    if (!rows) return res.status(400).json({ message: "Thiếu dữ liệu bảng" });
-    if (rows.length > MAX_VIDEOS_REQ + 1) return res.status(400).json({ message: "Mỗi lần tối đa " + MAX_VIDEOS_REQ + " video" });
-    if (rows.length && Array.isArray(rows[0]) && HEADER_WORDS.test(String(rows[0][0] ?? "").trim())) rows = rows.slice(1);
-    const p = prepare(rows.map((r) => (Array.isArray(r) ? { url: r[0], b: r[1], c: r[2] } : { url: r })));
-    if (!p.items.length) return res.json({ added: 0, existing: 0, duplicateInList: p.dup, invalid: p.invalid });
-    const bad = await guardAdd(ch.id, p.items.length); if (bad) return res.status(400).json({ message: bad });
-    const added = await insertVideos(ch.id, p.items);
-    await audit(req, "videos-import", ch.user_id, ch.name, "Nhập " + added + " video từ file" + (p.items.length - added ? " (" + (p.items.length - added) + " đã có)" : ""));
-    notify(ch.user_id, ch.machine_id);
-    res.json({ added, existing: p.items.length - added, duplicateInList: p.dup, invalid: p.invalid });
+    const r = await importRows(ch, req.body?.rows);
+    if (r.code === 200 && r.added) {
+      await audit(req, "videos-import", ch.user_id, ch.name, "Nhập " + r.added + " video từ file" + (r.existing ? " (" + r.existing + " đã có)" : ""));
+      notify(ch.user_id, ch.machine_id);
+    }
+    res.status(r.code).json(r.json);
   }, { lock: true }));
 
   // ---- web: thao tác trên video đã chọn hoặc trên cả một nhóm lọc
   app.post("/api/channel-configs/:id/videos/action", authenticate, needWrite, guard(async (req, res) => {
     const ch = await findVisible(toId(req.params.id), req.ch);
     if (!ch) return res.status(404).json({ message: "Không tìm thấy kênh" });
-    const action = req.body?.action;
-    if (!["reset", "retry-upload", "delete"].includes(action)) return res.status(400).json({ message: "Thao tác không hợp lệ" });
-    const where = ["channel_id = ?"], params = [ch.id];
-    let label;
-    if (Array.isArray(req.body.ids)) {
-      const ids = [...new Set(req.body.ids.map(toId).filter(Boolean))];
-      if (!ids.length) return res.status(400).json({ message: "Chưa chọn video nào" });
-      if (ids.length > ACTION_IDS) return res.status(400).json({ message: "Mỗi lần tối đa " + ACTION_IDS + " video đã chọn. Hãy dùng bộ lọc để chọn cả nhóm." });
-      where.push("id IN (" + ids.map(() => "?").join(",") + ")"); params.push(...ids); label = ids.length + " video đã chọn";
-    } else if (typeof req.body.filter === "string") {
-      const f = req.body.filter === "all" ? "1=1" : filterSql(req.body.filter);
-      if (!f) return res.status(400).json({ message: "Bộ lọc không hợp lệ" });
-      where.push(f); label = "nhóm “" + req.body.filter + "”";
-    } else return res.status(400).json({ message: "Chưa chọn video" });
-    const w = where.join(" AND "), t = Date.now();
-    let n;
-    if (action === "delete") n = (await run("DELETE FROM channel_videos WHERE " + w, params)).changes;
-    else if (action === "reset") n = (await run("UPDATE channel_videos SET status_b = '', status_c = '', b_at = ?, c_at = ?, rendered_at = 0 WHERE " + w + " AND (status_b != '' OR status_c != '')", [t, t, ...params])).changes;
-    else n = (await run("UPDATE channel_videos SET status_c = ?, c_at = ? WHERE " + w + " AND status_b = 'done' AND status_c LIKE '❌%'", [RETRY_INTENT, t, ...params])).changes;
-    await audit(req, "videos-" + action, ch.user_id, ch.name, { reset: "Làm lại từ đầu", "retry-upload": "Đăng lại", delete: "Xóa" }[action] + " " + n + " video (" + label + ")");
+    const r = await videoAction(ch, req.body || {});
+    if (r.code !== 200) return res.status(r.code).json(r.json);
+    await audit(req, "videos-" + r.action, ch.user_id, ch.name, ACTION_TEXT[r.action] + " " + r.n + " video (" + r.label + ")");
     notify(ch.user_id, ch.machine_id);
-    res.json({ changed: n });
+    res.json(r.json);
   }, { lock: true }));
 
   // ---- app (xác thực bằng token đăng nhập của app, chỉ kênh của đúng tài khoản VÀ đúng máy)
@@ -895,6 +912,31 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const addedN = await insertVideos(ch.id, p.items);
     if (addedN) { try { onProgress(a.user.id); } catch (e) { log.error("notify tiến độ:", e?.message || e); } } // chỉ báo web: máy này chính là bên vừa thêm
     res.json({ added: addedN, serverTime: Date.now() });
+  }, { lock: true }));
+
+  // Thao tác hàng loạt từ app (Làm lại / Đăng lại / Xóa), cùng logic với web. Chỉ trong kênh của đúng tài khoản VÀ đúng máy này (appChannel).
+  app.post("/api/app/channels/:id/videos/action", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const ch = await appChannel(a, req.params.id);
+    if (!ch) return res.status(404).json({ message: "Kênh không thuộc máy này" });
+    const r = await videoAction(ch, req.body || {});
+    if (r.code !== 200) return res.status(r.code).json(r.json);
+    await audit({ user: appActor(a) }, "videos-" + r.action, a.user.id, ch.name, ACTION_TEXT[r.action] + " " + r.n + " video (" + r.label + ") trong app");
+    if (r.n) notify(a.user.id, a.machine.machine_id);
+    res.json(r.json);
+  }, { lock: true }));
+
+  // Nhập từ bảng Excel từ app (cột A link, B trạng thái tải/render, C trạng thái upload), cùng logic với web.
+  app.post("/api/app/channels/:id/videos/import", guard(async (req, res) => {
+    const a = await appAuth(req, res); if (!a) return;
+    const ch = await appChannel(a, req.params.id);
+    if (!ch) return res.status(404).json({ message: "Kênh không thuộc máy này" });
+    const r = await importRows(ch, req.body?.rows);
+    if (r.code === 200 && r.added) {
+      await audit({ user: appActor(a) }, "videos-import", a.user.id, ch.name, "Nhập " + r.added + " video từ file trong app" + (r.existing ? " (" + r.existing + " đã có)" : ""));
+      notify(a.user.id, a.machine.machine_id);
+    }
+    res.status(r.code).json(r.json);
   }, { lock: true }));
 
   // Ghi trạng thái theo lô (gồm cả lô gửi bù sau khi mất mạng). Mỗi mục: { id, b?, c?, at }.
