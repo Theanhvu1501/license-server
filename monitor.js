@@ -51,7 +51,7 @@ const secSince = (iso, now = Date.now()) => {
   return Number.isFinite(t) ? Math.max(0, Math.round((now - t) / 1000)) : null;
 };
 
-module.exports = function createMonitor({ app, run, get, all, authenticate, requirePermission, getPermissions, verifyAppToken, onChannelDone = null, log = console }) {
+module.exports = function createMonitor({ app, run, get, all, authenticate, requirePermission, getPermissions, verifyAppToken, onChannelDone = null, onProxiesSaved = null, log = console }) {
   const conns = new Map(); // machine_id -> ws đang kết nối (nguồn sự thật cho "online")
 
   // ======================= DB =======================
@@ -215,6 +215,11 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
     }
     const keys = [...proxySeen.keys()];
     await run(`UPDATE proxies SET in_use = 0 WHERE machine_id = ? ${keys.length ? `AND proxy_key NOT IN (${keys.map(() => "?").join(",")})` : ""}`, [machineId, ...keys]);
+    // Proxy mới/đổi: gán hạn từ kho nhà cung cấp ngay, không đợi lần đồng bộ định kỳ (30 phút)
+    if (onProxiesSaved && proxySeen.size) {
+      try { await onProxiesSaved(machineId); }
+      catch (err) { log.error("onProxiesSaved:", err?.message || err); }
+    }
 
     if (snap.proxyHealth && typeof snap.proxyHealth === "object") {
       for (const [key, h] of Object.entries(snap.proxyHealth).slice(0, MAX_CHANNELS)) {

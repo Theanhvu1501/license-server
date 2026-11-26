@@ -398,7 +398,9 @@ function requireRole(...roles) {
 const appAuth = createAppAuth({ app, get: dbGet, run: dbRun, all: dbAll, hashPassword, verifyPassword, getRolePermissions, jwtSecret: JWT_SECRET });
 const monitor = createMonitor({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, getPermissions: getRolePermissions, verifyAppToken: appAuth.verifyAppToken,
   // telegram được tạo SAU monitor nên gọi trễ: đến lúc có sự kiện thì telegram đã tồn tại
-  onChannelDone: (info) => telegram.notifyChannel(info) });
+  onChannelDone: (info) => telegram.notifyChannel(info),
+  // providers được tạo SAU monitor nên gọi trễ
+  onProxiesSaved: (machineId) => providers.applyExpiry(machineId) });
 // Tín hiệu "cấu hình kênh đã đổi" tới trình duyệt (/ws/web) và app (qua kết nối giám sát)
 const realtime = createRealtime({
   verifyUserToken: async (token) => {
