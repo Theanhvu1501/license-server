@@ -502,6 +502,18 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
     if (!req.scope) return res.status(403).json({ message: "Forbidden - Insufficient permissions", required: ["monitor:read", "monitor:read:own"] });
     next();
   }
+  // Phạm vi cho CHUÔNG THÔNG BÁO (web) và cảnh báo Telegram: luôn chỉ máy của chính người đăng nhập.
+  // Admin có monitor:read vẫn xem toàn hệ thống ở màn Giám sát, nhưng không bị đẩy thông báo/tin nhắn của máy người khác.
+  // null = không có quyền xem máy nào.
+  function ownNotifScope(perms, userId) {
+    const p = Array.isArray(perms) ? perms : [];
+    return p.includes("monitor:read") || p.includes("monitor:read:own") ? { userId } : null;
+  }
+  function needOwnScope(req, res, next) {
+    req.scope = ownNotifScope(req.user.permissions, req.user.id);
+    if (!req.scope) return res.status(403).json({ message: "Forbidden - Insufficient permissions", required: ["monitor:read", "monitor:read:own"] });
+    next();
+  }
   const scopeSql = (scope, alias = "m") => (scope.all ? ["1=1", []] : [`${alias}.user_id = ?`, [scope.userId]]);
 
   async function loadData(scope, machineId = null) {
@@ -782,7 +794,7 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
     return u?.s ?? 0;
   }
 
-  app.get("/api/monitor/notifications", authenticate, needScope, async (req, res) => {
+  app.get("/api/monitor/notifications", authenticate, needOwnScope, async (req, res) => {
     try {
       const { where, params } = eventFilter(req);
       where.push(levelIn);
@@ -802,7 +814,7 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
     } catch (e) { log.error("notifications error:", e); res.status(500).json({ message: "Failed to load notifications" }); }
   });
 
-  app.post("/api/monitor/notifications/seen", authenticate, needScope, async (req, res) => {
+  app.post("/api/monitor/notifications/seen", authenticate, needOwnScope, async (req, res) => {
     try {
       const { id: max } = await get("SELECT COALESCE(MAX(id), 0) AS id FROM events");
       const asked = Number(req.body?.upTo);
@@ -824,11 +836,11 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
   });
 
   // Cảnh báo đang diễn ra trong phạm vi của MỘT người dùng (dùng cho Telegram). null = người đó không còn quyền giám sát.
-  async function alertsForUser(userId) {
+  async function alertsForUser(userId) { // dùng cho Telegram
     const u = await get("SELECT id, role, status FROM users WHERE id = ?", [userId]);
     if (!u || u.status !== "active") return null;
     const perms = await getPermissions(u.role);
-    const scope = perms.includes("monitor:read") ? { all: true } : perms.includes("monitor:read:own") ? { userId: u.id } : null;
+    const scope = ownNotifScope(perms, u.id); // chỉ máy của chính người đó, kể cả admin
     if (!scope) return null;
     return (await loadData(scope)).alerts;
   }
@@ -842,3 +854,4 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
     disconnect: (machineId, why = "disconnected") => conns.get(machineId)?.close(4004, why),
   };
 };
+module.exports.ownNotifScope = (perms, userId) => (Array.isArray(perms) && (perms.includes("monitor:read") || perms.includes("monitor:read:own")) ? { userId } : null);

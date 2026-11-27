@@ -202,7 +202,9 @@
         const n = st.sel.size, el = $id("cv-bulk");
         el.classList.toggle("hidden", !n);
         if (!n) return;
-        el.innerHTML = `<strong>${n} kênh đã chọn</strong>
+        el.innerHTML = readOnly
+          ? `<strong>${n} kênh đã chọn</strong><button type="button" class="btn btn-secondary btn-sm" data-bulk="clear">Bỏ chọn</button>`
+          : `<strong>${n} kênh đã chọn</strong>
           <button type="button" class="btn btn-secondary btn-sm" data-bulk="on">Bật</button>
           <button type="button" class="btn btn-secondary btn-sm" data-bulk="off">Tắt</button>
           <button type="button" class="btn btn-secondary btn-sm" data-bulk="move">Chuyển máy…</button>
@@ -539,7 +541,7 @@
       }
       function mountVideos(m, c) {
         const vs = { f: "all", q: "", page: 0, per: 100, sel: new Set(), data: null, busy: false };
-        const canFetch = c.videoSource !== "local" && !!String(c.sourceHandle || "").trim();
+        const canFetch = !readOnly && c.videoSource !== "local" && !!String(c.sourceHandle || "").trim();
         const srcNote = c.videoSource === "local" ? "Kênh dùng video có sẵn trên máy: app tự quét thư mục inputs của kênh."
           : c.sourceHandle ? `Kênh nguồn: <b>${esc(c.sourceHandle)}</b>` : "Chưa có “Nguồn kênh chính”. Điền ở tab Cấu hình để lấy URL.";
         m.innerHTML = `<div class="vv-src">
@@ -549,13 +551,13 @@
           <div id="vv-sum" class="vv-sum"></div>
           <div class="toolbar vv-bar"><div class="search"><input type="text" id="vv-q" placeholder="Tìm trong danh sách…" aria-label="Tìm video" autocomplete="off" /></div>
             <select id="vv-f" aria-label="Lọc trạng thái">${VF.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></div>
-          <div class="vv-acts">
+          <div class="vv-acts">${readOnly ? `<span class="cv-ro-note">${icon("lock")}Chỉ xem: thêm, nhập, làm lại và xóa video thực hiện trong app VidMaster trên máy.</span>` : `
             <button type="button" class="btn btn-secondary btn-sm" id="vv-add">${icon("plus")}Dán danh sách</button>
             <button type="button" class="btn btn-secondary btn-sm" id="vv-imp">${icon("upload")}Nhập Excel</button>
             <span class="vv-sp"></span>
             <button type="button" class="btn btn-secondary btn-sm" data-vact="reset" title="Xóa trạng thái để làm lại từ đầu">Làm lại</button>
             <button type="button" class="btn btn-secondary btn-sm" data-vact="retry-upload" title="Đăng lại các video lỗi upload">Đăng lại</button>
-            <button type="button" class="btn btn-danger btn-sm" data-vact="delete">${icon("trash")}Xóa</button>
+            <button type="button" class="btn btn-danger btn-sm" data-vact="delete">${icon("trash")}Xóa</button>`}
           </div>
           <div id="vv-scope" class="vv-scope muted"></div>
           <div class="cv-tbl vv-tbl"><table><thead><tr><th class="cv-c-sel"><input type="checkbox" id="vv-all" aria-label="Chọn cả trang" /></th><th>Video</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead><tbody id="vv-body"></tbody></table></div>
@@ -597,7 +599,7 @@
         });
         // Thao tác: có chọn thì áp cho các video đã chọn; không chọn thì áp cho nhóm đang lọc (hỏi lại vì có thể rất nhiều video)
         m.addEventListener("click", async (e) => {
-          const b = e.target.closest("[data-vact]"); if (!b) return;
+          const b = e.target.closest("[data-vact]"); if (!b || readOnly) return;
           const action = b.dataset.vact, ids = [...vs.sel];
           const total = ids.length || vs.data.total;
           if (!total) return toast("Không có video nào để thao tác", "error");
@@ -610,7 +612,7 @@
           } catch (err) { toast(err.message, "error"); }
         });
         // Dán danh sách
-        m.querySelector("#vv-add").onclick = () => {
+        if (!readOnly) m.querySelector("#vv-add").onclick = () => {
           panel.innerHTML = `<div class="cv-found"><label for="vv-txt">Mỗi dòng một link YouTube (hoặc tên file nếu kênh dùng video có sẵn trên máy)</label><textarea id="vv-txt" rows="6" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…"></textarea>
             <div class="vv-row"><button type="button" class="btn btn-primary btn-sm" id="vv-go">Thêm vào danh sách</button><button type="button" class="btn btn-secondary btn-sm" id="vv-x">Hủy</button></div></div>`;
           panel.querySelector("#vv-x").onclick = () => (panel.innerHTML = "");
@@ -624,7 +626,7 @@
           panel.querySelector("#vv-txt").focus();
         };
         // Nhập từ tab của kênh trong file Excel cũ (cột A url, B trạng thái tải/render, C trạng thái upload)
-        m.querySelector("#vv-imp").onclick = () => {
+        if (!readOnly) m.querySelector("#vv-imp").onclick = () => {
           panel.innerHTML = `<div class="cv-found"><div class="cv-drop" id="vi-drop" tabindex="0" role="button" aria-label="Chọn file Excel">${icon("upload")}<div><strong>Chọn file Excel của kênh</strong><span>Lấy tab trùng tên “${esc(c.name)}” (cột A: link, B/C: trạng thái)</span></div><input type="file" id="vi-file" accept=".xlsx,.xls,.csv" hidden /></div>
             <div id="vi-opt" class="hidden"><div class="form-group"><label for="vi-sheet">Tab</label><select id="vi-sheet"></select></div>
               <label class="cv-chk"><input type="checkbox" id="vi-st" checked /><span>Giữ trạng thái đã làm (video đã render/đã lên lịch không bị làm lại)</span></label>
@@ -665,7 +667,7 @@
           };
         };
         // Lấy URL từ kênh nguồn (YouTube Data API, key lưu mã hóa trên máy chủ)
-        m.querySelector("#vv-fetch").onclick = async () => {
+        if (!readOnly) m.querySelector("#vv-fetch").onclick = async () => {
           const btn = m.querySelector("#vv-fetch"); busyBtn(btn, true, "Đang lấy… có thể mất vài chục giây");
           try {
             const r = await api(`/api/channel-configs/${c.id}/source-urls`, { method: "POST", body: JSON.stringify({ sortBy: m.querySelector("#vv-sort").value }) });

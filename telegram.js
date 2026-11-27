@@ -247,9 +247,10 @@ module.exports = function createTelegram({ app, run, get, all, authenticate, req
       const icon = level === "error" ? "🔴" : level === "warning" ? "🟡" : "✅";
       const text = [`${icon} ${channel || "Kênh"}`, message, `Máy: ${m.note || m.hostname || m.machine_id}`].filter(Boolean).join("\n");
       for (const l of links) {
-        // Chỉ người được xem máy này: chủ máy, hoặc người có quyền xem tất cả
+        // Chỉ CHỦ máy nhận (và phải còn quyền xem máy). Admin có quyền xem tất cả vẫn xem ở màn Giám sát,
+        // nhưng không nhận tin của máy người khác.
         const perms = await getPermissions?.(l.user_role) || [];
-        const sees = l.user_id === m.user_id ? perms.includes("monitor:read:own") || perms.includes("monitor:read") : perms.includes("monitor:read");
+        const sees = l.user_id === m.user_id && (perms.includes("monitor:read:own") || perms.includes("monitor:read"));
         if (!sees) continue;
         const r = await sendTo(l, text);
         if (r.ok) { out.sent++; await run("UPDATE telegram_links SET fail_count = 0, last_error = NULL, last_sent_at = ? WHERE id = ?", [iso(nowMs()), l.id]); }

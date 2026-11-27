@@ -54,13 +54,13 @@ test("kênh xong: gửi MỘT tin tới chủ máy, có tên kênh, số video v
   h.close();
 });
 
-test("đúng người nhận: chủ máy và admin xem tất cả có; người khác, người không có quyền xem máy thì KHÔNG", async () => {
+test("đúng người nhận: CHỈ chủ máy; admin xem tất cả, người khác, người không có quyền xem máy thì KHÔNG", async () => {
   const h = await boot();
   await h.user(1, "admin", "admin"); await h.user(2, "son", "user"); await h.user(3, "khac", "user"); await h.user(4, "viewer", "viewer");
   await h.machine("M1", 2, "May1");
   await h.link(1, "chat-admin"); await h.link(2, "chat-son"); await h.link(3, "chat-khac"); await h.link(4, "chat-viewer");
   await h.tg.notifyChannel(EV());
-  assert.deepEqual(h.sent.map((s) => s.chat).sort(), ["chat-admin", "chat-son"], "người dùng khác và người không có quyền xem không được biết kênh của người khác");
+  assert.deepEqual(h.sent.map((s) => s.chat).sort(), ["chat-son"], "chỉ chủ máy nhận; admin (xem tất cả ở màn Giám sát) và người khác không bị đẩy tin của máy không phải của mình");
   h.close();
 });
 
@@ -128,5 +128,22 @@ test("cột notify_channels mặc định BẬT cho liên kết cũ đã có t�
   await h.run("INSERT INTO telegram_links (user_id, chat_id, created_at) VALUES (2, 'cu', ?)", [new Date().toISOString()]); // không nói gì tới notify_channels
   const l = await h.get("SELECT notify_channels FROM telegram_links WHERE chat_id = 'cu'");
   assert.equal(l.notify_channels, 1);
+  h.close();
+});
+
+test("admin là CHỦ máy thì vẫn nhận tin của máy của chính mình", async () => {
+  const h = await boot();
+  await h.user(1, "admin", "admin"); await h.user(2, "son", "user");
+  await h.machine("MA", 1, "May admin"); await h.link(1, "chat-admin"); await h.link(2, "chat-son");
+  await h.tg.notifyChannel(EV({ machineId: "MA" }));
+  assert.deepEqual(h.sent.map((s) => s.chat), ["chat-admin"]);
+  h.close();
+});
+
+test("chủ máy mất quyền xem máy (không còn monitor:read/own) thì không nhận tin", async () => {
+  const h = await boot();
+  await h.user(4, "viewer", "viewer"); await h.machine("MV", 4, "May viewer"); await h.link(4, "chat-viewer");
+  await h.tg.notifyChannel(EV({ machineId: "MV" }));
+  assert.deepEqual(h.sent, []);
   h.close();
 });
