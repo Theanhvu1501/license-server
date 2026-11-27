@@ -16,6 +16,7 @@
 
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
+const { appFeaturesOf } = require("./app-features");
 
 const APP_AUD = "vidmaster-app";
 const APP_TOKEN_TTL = process.env.APP_TOKEN_EXPIRES_IN || "30d";
@@ -161,10 +162,11 @@ module.exports = function createAppAuth({ app, get, run, all, hashPassword, veri
       const token = sign(user, machineId);
       const decoded = jwt.decode(token);
       const u = await usage(user.id);
+      const permissions = await getRolePermissions(user.role);
       res.json({
         message: "OK", token, expiresAt: new Date(decoded.exp * 1000).toISOString(), newMachine: isNew,
         machines: { used: u.used, max: u.max },
-        user: { id: user.id, username: user.username, displayName: user.display_name, role: user.role, permissions: await getRolePermissions(user.role) },
+        user: { id: user.id, username: user.username, displayName: user.display_name, role: user.role, permissions, appFeatures: appFeaturesOf(permissions) },
       });
     } catch (e) { log.error("app login error:", e?.message); res.status(500).json({ message: "Đăng nhập thất bại, thử lại sau" }); }
   });
@@ -176,7 +178,8 @@ module.exports = function createAppAuth({ app, get, run, all, hashPassword, veri
       if (!token) return res.status(401).json({ valid: false, reason: "token" });
       const r = await verifyAppToken(token);
       if (!r.ok) return res.status(r.code).json({ valid: false, reason: r.reason });
-      res.json({ valid: true, user: { id: r.user.id, username: r.user.username, displayName: r.user.display_name, role: r.user.role } });
+      const appFeatures = appFeaturesOf(await getRolePermissions(r.user.role));
+      res.json({ valid: true, user: { id: r.user.id, username: r.user.username, displayName: r.user.display_name, role: r.user.role, appFeatures } });
     } catch (e) { log.error("app session error:", e?.message); res.status(500).json({ valid: false, reason: "server" }); }
   });
 
