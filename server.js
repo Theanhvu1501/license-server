@@ -15,6 +15,7 @@ const createAppAuth = require("./app-auth");
 const createChannels = require("./channels");
 const createSteamManage = require("./steammanage");
 const { APP_PERMISSION_ENTRIES, APP_DEFAULT_KEYS, migrateAppFeatures } = require("./app-features");
+const { parseExpiry, accountState, machineAllowed } = require("./account-expiry");
 
 const app = express();
 app.use(cors());
@@ -190,7 +191,7 @@ async function initDb() {
   `);
 
   // Số máy tối đa mỗi tài khoản được đăng nhập app (máy tự đăng ký khi đăng nhập, xem app-auth.js) + tên máy do app gửi lên
-  for (const [tbl, col, type] of [["users", "max_machines", "INTEGER"], ["machines", "hostname", "TEXT"]]) {
+  for (const [tbl, col, type] of [["users", "max_machines", "INTEGER"], ["users", "expires_at", "TEXT"], ["machines", "hostname", "TEXT"]]) {
     const have = (await dbAll(`SELECT name FROM pragma_table_info('${tbl}')`)).map((r) => r.name);
     if (!have.includes(col)) await dbRun(`ALTER TABLE ${tbl} ADD COLUMN ${col} ${type}`);
   }
@@ -345,7 +346,7 @@ async function authenticate(req, res, next) {
 
   // Check if user still exists and is active
   const user = await dbGet(
-    "SELECT id, username, role, status, display_name FROM users WHERE id = ?",
+    "SELECT id, username, role, status, display_name, expires_at FROM users WHERE id = ?",
     [decoded.sub]
   );
 
@@ -353,8 +354,12 @@ async function authenticate(req, res, next) {
     return res.status(401).json({ message: "User not found" });
   }
 
-  if (user.status !== "active") {
+  const state = accountState(user);
+  if (state === "disabled") {
     return res.status(401).json({ message: "Account is disabled" });
+  }
+  if (state === "expired") {
+    return res.status(401).json({ message: "Tài khoản đã hết hạn. Liên hệ quản trị viên để gia hạn.", code: "account-expired" });
   }
 
   // Attach user info and permissions (đọc từ DB mỗi request nên sửa quyền có hiệu lực ngay)
@@ -419,8 +424,8 @@ const realtime = createRealtime({
     if (!decoded) return null;
     const hash = crypto.createHash("sha256").update(token).digest("hex");
     if (await dbGet("SELECT id FROM token_blacklist WHERE token_hash = ?", [hash])) return null;
-    const u = await dbGet("SELECT id, role, status FROM users WHERE id = ?", [decoded.sub]);
-    return u && u.status === "active" ? { id: u.id, role: u.role } : null;
+    const u = await dbGet("SELECT id, role, status, expires_at FROM users WHERE id = ?", [decoded.sub]);
+    return accountState(u) === "active" ? { id: u.id, role: u.role } : null;
   },
   canReadAll: async (u) => { const p = await getRolePermissions(u.role); return p.includes("channels:read") || p.includes("channels:manage"); },
   notifyMachine: (machineId) => monitor.notifyMachine(machineId),
@@ -459,6 +464,11 @@ app.post("/api/auth/login", async (req, res) => {
 
     if (!verifyPassword(password, user.password_salt, user.password_hash)) {
       return res.status(401).json({ message: "Invalid credentials" });
+    }
+
+    // Chỉ nói rõ "hết hạn" SAU khi mật khẩu đúng (không lộ tài khoản nào tồn tại cho kẻ đoán)
+    if (accountState(user) === "expired") {
+      return res.status(401).json({ message: "Tài khoản đã hết hạn. Liên hệ quản trị viên để gia hạn.", code: "account-expired" });
     }
 
     // Generate JWT
@@ -559,8 +569,8 @@ app.post("/api/auth/change-password", authenticate, async (req, res) => {
 app.post("/api/auth/refresh", authenticate, async (req, res) => {
   try {
     const user = await dbGet("SELECT * FROM users WHERE id = ?", [req.user.id]);
-    if (!user || user.status !== "active") {
-      return res.status(401).json({ message: "User not found or disabled" });
+    if (accountState(user) !== "active") {
+      return res.status(401).json({ message: "User not found, disabled or expired" });
     }
 
     // Generate new token
@@ -710,7 +720,7 @@ app.get("/api/admin/users", authenticate, requirePermission("users:read"), async
     const users = await dbAll(`
       SELECT u.id, u.username, u.role, u.display_name, u.email, u.status, u.created_at, u.updated_at,
              (SELECT COUNT(*) FROM machines WHERE user_id = u.id) as machine_count,
-             COALESCE(u.max_machines, 1) as max_machines
+             COALESCE(u.max_machines, 1) as max_machines, u.expires_at
       FROM users u
       ORDER BY u.created_at DESC
     `);
@@ -727,7 +737,7 @@ app.get("/api/admin/users/:id", authenticate, requirePermission("users:read"), a
     const user = await dbGet(`
       SELECT u.id, u.username, u.role, u.display_name, u.email, u.status, u.created_at, u.updated_at,
              (SELECT COUNT(*) FROM machines WHERE user_id = u.id) as machine_count,
-             COALESCE(u.max_machines, 1) as max_machines
+             COALESCE(u.max_machines, 1) as max_machines, u.expires_at
       FROM users u WHERE u.id = ?
     `, [req.params.id]);
 
@@ -744,7 +754,7 @@ app.get("/api/admin/users/:id", authenticate, requirePermission("users:read"), a
 
 // Create user
 app.post("/api/admin/users", authenticate, requirePermission("users:create"), async (req, res) => {
-  const { username, password, role, displayName, email, maxMachines } = req.body;
+  const { username, password, role, displayName, email, maxMachines, expiresAt } = req.body;
 
   if (!username || !password) {
     return res.status(400).json({ message: "Username and password required" });
@@ -756,6 +766,8 @@ app.post("/api/admin/users", authenticate, requirePermission("users:create"), as
 
   const maxM = maxMachines === undefined || maxMachines === "" ? 1 : parseMaxMachines(maxMachines);
   if (maxM === null) return res.status(400).json({ message: "Số máy tối đa phải là số nguyên từ 1 đến 100" });
+  const exp = parseExpiry(expiresAt);
+  if (!exp.ok) return res.status(400).json({ message: exp.error });
 
   try {
     if (role) {
@@ -769,8 +781,8 @@ app.post("/api/admin/users", authenticate, requirePermission("users:create"), as
 
     const { salt, hash } = hashPassword(password);
     const result = await dbRun(
-      "INSERT INTO users (username, password_hash, password_salt, role, display_name, email, max_machines) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [username, hash, salt, role || "user", displayName || username, email || null, maxM]
+      "INSERT INTO users (username, password_hash, password_salt, role, display_name, email, max_machines, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [username, hash, salt, role || "user", displayName || username, email || null, maxM, (role || "user") === "admin" ? null : exp.value]
     );
 
     res.json({ message: "OK", userId: result.lastID });
@@ -783,7 +795,7 @@ app.post("/api/admin/users", authenticate, requirePermission("users:create"), as
 // Update user
 app.put("/api/admin/users/:id", authenticate, requirePermission("users:update"), async (req, res) => {
   const { id } = req.params;
-  const { displayName, email, role, status, password, maxMachines } = req.body;
+  const { displayName, email, role, status, password, maxMachines, expiresAt } = req.body;
 
   try {
     const user = await dbGet("SELECT * FROM users WHERE id = ?", [id]);
@@ -836,6 +848,18 @@ app.put("/api/admin/users/:id", authenticate, requirePermission("users:update"),
       if (mm === null) return res.status(400).json({ message: "Số máy tối đa phải là số nguyên từ 1 đến 100" });
       updateFields.push("max_machines = ?");
       params.push(mm);
+    }
+
+    if (expiresAt !== undefined) {
+      const exp = parseExpiry(expiresAt);
+      if (!exp.ok) return res.status(400).json({ message: exp.error });
+      const finalRole = role !== undefined ? role : user.role;
+      // Admin không bao giờ hết hạn: vai trò admin luôn lưu hạn trống
+      updateFields.push("expires_at = ?");
+      params.push(finalRole === "admin" ? null : exp.value);
+    } else if (role === "admin" && user.role !== "admin") {
+      updateFields.push("expires_at = ?");
+      params.push(null); // được nâng lên admin thì bỏ hạn
     }
 
     if (updateFields.length === 0) {
@@ -1094,16 +1118,19 @@ app.post("/api/check-license", (req, res) => {
       return res.json({ registered: false });
     }
 
-    if (row.status !== "active") {
-      return res.json({ registered: false });
-    }
-
-    db.run(
-      "UPDATE machines SET last_check_at = CURRENT_TIMESTAMP WHERE machine_id = ?",
-      [machineId]
-    );
-
-    return res.json({ registered: true });
+    const respond = (owner) => {
+      if (!machineAllowed(row, owner)) return res.json({ registered: false });
+      db.run(
+        "UPDATE machines SET last_check_at = CURRENT_TIMESTAMP WHERE machine_id = ?",
+        [machineId]
+      );
+      return res.json({ registered: true });
+    };
+    if (row.user_id === null || row.user_id === undefined) return respond(null);
+    db.get("SELECT role, status, expires_at FROM users WHERE id = ?", [row.user_id], (e2, owner) => {
+      if (e2) { console.error("DB error:", e2); return res.json({ registered: false }); }
+      respond(owner || null);
+    });
   });
 });
 

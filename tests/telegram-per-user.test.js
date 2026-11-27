@@ -17,7 +17,7 @@ async function boot({ polling = false } = {}) {
   const get = (s, p = []) => new Promise((res, rej) => db.get(s, p, (e, r) => (e ? rej(e) : res(r))));
   const all = (s, p = []) => new Promise((res, rej) => db.all(s, p, (e, r) => (e ? rej(e) : res(r))));
   await run("PRAGMA foreign_keys = ON");
-  await run("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, status TEXT DEFAULT 'active')");
+  await run("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, status TEXT DEFAULT 'active', expires_at TEXT)");
   await run("CREATE TABLE machines (machine_id TEXT PRIMARY KEY, user_id INTEGER, note TEXT, hostname TEXT)");
   const sent = [], queues = new Map(), badTokens = new Set();
   const fetchImpl = async (url, init) => {
@@ -180,7 +180,7 @@ test("migration: bot cũ (bảng một dòng id=1) thành bot dùng chung; liên
   const run = (s, p = []) => new Promise((res, rej) => db.run(s, p, function (e) { e ? rej(e) : res(this); }));
   const get = (s, p = []) => new Promise((res, rej) => db.get(s, p, (e, r) => (e ? rej(e) : res(r))));
   const all = (s, p = []) => new Promise((res, rej) => db.all(s, p, (e, r) => (e ? rej(e) : res(r))));
-  await run("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, status TEXT DEFAULT 'active')");
+  await run("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, status TEXT DEFAULT 'active', expires_at TEXT)");
   await run("CREATE TABLE telegram_bot (id INTEGER PRIMARY KEY CHECK (id = 1), token_enc TEXT NOT NULL, bot_id TEXT, bot_username TEXT, bot_name TEXT, enabled INTEGER DEFAULT 1, last_status TEXT, last_message TEXT, updated_at TEXT)");
   await run("INSERT INTO telegram_bot (id, token_enc, bot_id, bot_username, bot_name, enabled) VALUES (1,'enc','999','oldbot','Old',1)");
   await run("CREATE TABLE telegram_links (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, chat_id TEXT NOT NULL, thread_id INTEGER, chat_title TEXT, chat_type TEXT, enabled INTEGER DEFAULT 1, min_severity TEXT DEFAULT 'warning', remind_hours INTEGER DEFAULT 12, fail_count INTEGER DEFAULT 0, last_error TEXT, last_sent_at TEXT, seeded INTEGER DEFAULT 0, created_at TEXT NOT NULL, UNIQUE (user_id, chat_id, thread_id))");

@@ -17,7 +17,7 @@ async function boot({ botOk = true, sendResult = null } = {}) {
   const get = (sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => (e ? rej(e) : res(r))));
   const all = (sql, p = []) => new Promise((res, rej) => db.all(sql, p, (e, r) => (e ? rej(e) : res(r))));
   await run("PRAGMA foreign_keys = ON");
-  await run("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, status TEXT DEFAULT 'active')");
+  await run("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, status TEXT DEFAULT 'active', expires_at TEXT)");
   await run("CREATE TABLE machines (machine_id TEXT PRIMARY KEY, user_id INTEGER, note TEXT, hostname TEXT)");
   const sent = [];
   const fetchImpl = async (url, init) => {
@@ -35,7 +35,7 @@ async function boot({ botOk = true, sendResult = null } = {}) {
   });
   await tg.initDb();
   if (botOk) { await run("INSERT INTO telegram_bot (owner_id, token_enc, bot_username, enabled) VALUES (0, ?, 'b', 1)", [encryptKey("123456:" + "A".repeat(35), "telegram")]); await tg.start(); tg.stop?.(); }
-  const user = async (id, username, role, status = "active") => run("INSERT INTO users (id, username, role, status) VALUES (?,?,?,?)", [id, username, role, status]);
+  const user = async (id, username, role, status = "active", expires = null) => run("INSERT INTO users (id, username, role, status, expires_at) VALUES (?,?,?,?,?)", [id, username, role, status, expires]);
   const machine = async (id, userId, note) => run("INSERT INTO machines (machine_id, user_id, note) VALUES (?,?,?)", [id, userId, note]);
   const link = async (userId, chat, o = {}) => run("INSERT INTO telegram_links (user_id, chat_id, enabled, notify_channels, seeded, created_at) VALUES (?,?,?,?,1,?)", [userId, chat, o.enabled ?? 1, o.notify ?? 1, new Date().toISOString()]);
   return { tg, db, run, get, all, sent, user, machine, link, close: () => { tg.stop?.(); db.close(); } };
@@ -145,5 +145,19 @@ test("chủ máy mất quyền xem máy (không còn monitor:read/own) thì khô
   await h.user(4, "viewer", "viewer"); await h.machine("MV", 4, "May viewer"); await h.link(4, "chat-viewer");
   await h.tg.notifyChannel(EV({ machineId: "MV" }));
   assert.deepEqual(h.sent, []);
+  h.close();
+});
+
+test("tài khoản HẾT HẠN không nhận tin kênh xong; còn hạn và admin (kể cả lỡ đặt hạn cũ) vẫn nhận", async () => {
+  const h = await boot();
+  await h.user(2, "het", "user", "active", "2020-01-01");        // đã hết hạn
+  await h.user(3, "con", "user", "active", "2099-12-31");        // còn hạn
+  await h.user(1, "admin", "admin", "active", "2020-01-01");     // admin: hạn bị bỏ qua
+  await h.machine("M-het", 2, "May het"); await h.machine("M-con", 3, "May con"); await h.machine("M-adm", 1, "May adm");
+  await h.link(2, "chat-het"); await h.link(3, "chat-con"); await h.link(1, "chat-adm");
+  await h.tg.notifyChannel(EV({ machineId: "M-het" }));
+  await h.tg.notifyChannel(EV({ machineId: "M-con" }));
+  await h.tg.notifyChannel(EV({ machineId: "M-adm" }));
+  assert.deepEqual(h.sent.map((s) => s.chat).sort(), ["chat-adm", "chat-con"], "chỉ chủ máy còn hạn và admin nhận");
   h.close();
 });

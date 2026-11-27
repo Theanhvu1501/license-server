@@ -6,6 +6,7 @@
 const crypto = require("crypto");
 const { WebSocketServer } = require("ws");
 const { computeAlerts, daysLeftOf } = require("./alerts");
+const { accountState, machineAllowed } = require("./account-expiry");
 const { todayForTz, lastDays, classifyChannels, countStatuses, buildOutput, buildGrowth } = require("./dashboard");
 
 const HEARTBEAT_SEC = 20;
@@ -417,9 +418,10 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
         if (pathname !== "/ws/agent") return reject(404, "Not Found");
         const m = /^Bearer (\S{20,200})$/.exec(req.headers.authorization || "");
         if (!m) return reject(401, "Unauthorized");
-        const machine = await get("SELECT machine_id, status FROM machines WHERE agent_token_hash = ?", [hashToken(m[1])]);
+        const machine = await get("SELECT machine_id, status, user_id FROM machines WHERE agent_token_hash = ?", [hashToken(m[1])]);
         if (!machine) return reject(401, "Unauthorized");
-        if (machine.status !== "active") return reject(403, "Forbidden");
+        const owner = machine.user_id != null ? await get("SELECT role, status, expires_at FROM users WHERE id = ?", [machine.user_id]) : null;
+        if (!machineAllowed(machine, owner)) return reject(403, "Forbidden");
         wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, machine.machine_id));
       } catch (e) {
         log.error("ws upgrade error:", e);
@@ -837,8 +839,8 @@ module.exports = function createMonitor({ app, run, get, all, authenticate, requ
 
   // Cảnh báo đang diễn ra trong phạm vi của MỘT người dùng (dùng cho Telegram). null = người đó không còn quyền giám sát.
   async function alertsForUser(userId) { // dùng cho Telegram
-    const u = await get("SELECT id, role, status FROM users WHERE id = ?", [userId]);
-    if (!u || u.status !== "active") return null;
+    const u = await get("SELECT id, role, status, expires_at FROM users WHERE id = ?", [userId]);
+    if (accountState(u) !== "active") return null;
     const perms = await getPermissions(u.role);
     const scope = ownNotifScope(perms, u.id); // chỉ máy của chính người đó, kể cả admin
     if (!scope) return null;

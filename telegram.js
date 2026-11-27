@@ -10,6 +10,7 @@ const crypto = require("crypto");
 const { encryptKey, decryptKey } = require("./secrets");
 const { computeAlerts } = require("./alerts");
 const E = require("./telegram-engine");
+const { accountState } = require("./account-expiry");
 
 const API = () => process.env.TELEGRAM_API_BASE || "https://api.telegram.org";
 const TICK_MS = 60_000;
@@ -190,8 +191,8 @@ module.exports = function createTelegram({ app, run, get, all, authenticate, req
     // Dùng một lần: xóa nguyên tử, ai xóa được trước thì thắng
     const del = await run("DELETE FROM telegram_codes WHERE code = ?", [arg]);
     if (!del.changes) return reply("Mã đã được dùng.");
-    const user = await get("SELECT id, username, status FROM users WHERE id = ?", [row.user_id]);
-    if (!user || user.status !== "active") return reply("Tài khoản không còn hoạt động.");
+    const user = await get("SELECT id, username, role, status, expires_at FROM users WHERE id = ?", [row.user_id]);
+    if (accountState(user) !== "active") return reply("Tài khoản không còn hoạt động.");
     const count = (await get("SELECT COUNT(*) c FROM telegram_links WHERE user_id = ?", [user.id])).c;
     const thread = m.is_topic_message && m.message_thread_id ? m.message_thread_id : null;
     const dup = await get("SELECT id FROM telegram_links WHERE user_id = ? AND chat_id = ? AND COALESCE(thread_id,0) = ?", [user.id, String(chat.id), thread || 0]);
@@ -242,13 +243,14 @@ module.exports = function createTelegram({ app, run, get, all, authenticate, req
       const m = await get("SELECT machine_id, user_id, note, hostname FROM machines WHERE machine_id = ?", [machineId]);
       if (!m) return out;
       const links = await all(
-        `SELECT l.*, u.role AS user_role FROM telegram_links l JOIN users u ON u.id = l.user_id
+        `SELECT l.*, u.role AS user_role, u.status AS user_status, u.expires_at AS user_expires_at FROM telegram_links l JOIN users u ON u.id = l.user_id
          WHERE l.enabled = 1 AND l.notify_channels = 1 AND u.status = 'active'`);
       const icon = level === "error" ? "🔴" : level === "warning" ? "🟡" : "✅";
       const text = [`${icon} ${channel || "Kênh"}`, message, `Máy: ${m.note || m.hostname || m.machine_id}`].filter(Boolean).join("\n");
       for (const l of links) {
         // Chỉ CHỦ máy nhận (và phải còn quyền xem máy). Admin có quyền xem tất cả vẫn xem ở màn Giám sát,
         // nhưng không nhận tin của máy người khác.
+        if (accountState({ role: l.user_role, status: l.user_status, expires_at: l.user_expires_at }) !== "active") continue; // hết hạn/khóa thì im lặng
         const perms = await getPermissions?.(l.user_role) || [];
         const sees = l.user_id === m.user_id && (perms.includes("monitor:read:own") || perms.includes("monitor:read"));
         if (!sees) continue;
@@ -313,9 +315,10 @@ module.exports = function createTelegram({ app, run, get, all, authenticate, req
     if (ticking || !bots.size) return;
     ticking = true;
     try {
-      const links = await all(`SELECT l.*, u.role AS user_role, u.status AS user_status FROM telegram_links l JOIN users u ON u.id = l.user_id WHERE l.enabled = 1 AND u.status = 'active'`);
+      const links = await all(`SELECT l.*, u.role AS user_role, u.status AS user_status, u.expires_at AS user_expires_at FROM telegram_links l JOIN users u ON u.id = l.user_id WHERE l.enabled = 1 AND u.status = 'active'`);
       // Chỉ xử lý liên kết mà bot của nó đang chạy: bot bị tắt/xóa thì liên kết im lặng, không âm thầm đổi sang bot khác.
-      const ready = links.filter((l) => bots.has(l.bot_owner_id ?? 0));
+      // Tài khoản hết hạn thì ngừng gửi cảnh báo (liên kết giữ nguyên, gia hạn xong tự nhận lại)
+      const ready = links.filter((l) => bots.has(l.bot_owner_id ?? 0) && accountState({ role: l.user_role, status: l.user_status, expires_at: l.user_expires_at }) === "active");
       const cache = new Map();
       for (const link of ready) {
         try {

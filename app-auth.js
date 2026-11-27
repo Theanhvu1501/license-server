@@ -17,6 +17,7 @@
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const { appFeaturesOf } = require("./app-features");
+const { accountState, daysLeft } = require("./account-expiry");
 
 const APP_AUD = "vidmaster-app";
 const APP_TOKEN_TTL = process.env.APP_TOKEN_EXPIRES_IN || "30d";
@@ -75,9 +76,11 @@ module.exports = function createAppAuth({ app, get, run, all, hashPassword, veri
   async function verifyAppToken(token) {
     let p;
     try { p = jwt.verify(token, jwtSecret, { audience: APP_AUD }); } catch { return { ok: false, code: 401, reason: "token" }; }
-    const user = await get("SELECT id, username, role, status, display_name, password_salt FROM users WHERE id = ?", [p.sub]);
+    const user = await get("SELECT id, username, role, status, display_name, password_salt, expires_at FROM users WHERE id = ?", [p.sub]);
     if (!user) return { ok: false, code: 401, reason: "no-user" };
-    if (user.status !== "active") return { ok: false, code: 403, reason: "disabled" };
+    const state = accountState(user);
+    if (state === "disabled") return { ok: false, code: 403, reason: "disabled" };
+    if (state === "expired") return { ok: false, code: 403, reason: "expired" };
     // Đổi mật khẩu làm token cũ vô hiệu (pv = đầu của salt, đổi theo mỗi lần đặt mật khẩu mới)
     if (!timingSafeEqualStr(p.pv || "", user.password_salt.slice(0, 8))) return { ok: false, code: 401, reason: "password-changed" };
     const m = await get("SELECT machine_id, user_id, status FROM machines WHERE machine_id = ?", [p.mid]);
@@ -136,6 +139,7 @@ module.exports = function createAppAuth({ app, get, run, all, hashPassword, veri
 
       // Mật khẩu đã đúng: từ đây mới được nói rõ lý do. Các lý do này KHÔNG tính vào bộ đếm sai mật khẩu.
       if (user.status !== "active") return res.status(403).json({ message: "Tài khoản đã bị khóa. Liên hệ quản trị viên." });
+      if (accountState(user) === "expired") return res.status(403).json({ message: "Tài khoản đã hết hạn. Liên hệ quản trị viên để gia hạn.", code: "account-expired" });
 
       let m = await get("SELECT machine_id, user_id, status FROM machines WHERE machine_id = ?", [machineId]);
       if (m && m.user_id && m.user_id !== user.id) {
@@ -166,7 +170,7 @@ module.exports = function createAppAuth({ app, get, run, all, hashPassword, veri
       res.json({
         message: "OK", token, expiresAt: new Date(decoded.exp * 1000).toISOString(), newMachine: isNew,
         machines: { used: u.used, max: u.max },
-        user: { id: user.id, username: user.username, displayName: user.display_name, role: user.role, permissions, appFeatures: appFeaturesOf(permissions) },
+        user: { id: user.id, username: user.username, displayName: user.display_name, role: user.role, permissions, appFeatures: appFeaturesOf(permissions), expiresAt: user.role === "admin" ? null : (user.expires_at || null), daysLeft: user.role === "admin" ? null : daysLeft(user.expires_at) },
       });
     } catch (e) { log.error("app login error:", e?.message); res.status(500).json({ message: "Đăng nhập thất bại, thử lại sau" }); }
   });
@@ -179,7 +183,7 @@ module.exports = function createAppAuth({ app, get, run, all, hashPassword, veri
       const r = await verifyAppToken(token);
       if (!r.ok) return res.status(r.code).json({ valid: false, reason: r.reason });
       const appFeatures = appFeaturesOf(await getRolePermissions(r.user.role));
-      res.json({ valid: true, user: { id: r.user.id, username: r.user.username, displayName: r.user.display_name, role: r.user.role, appFeatures } });
+      res.json({ valid: true, user: { id: r.user.id, username: r.user.username, displayName: r.user.display_name, role: r.user.role, appFeatures, expiresAt: r.user.role === "admin" ? null : (r.user.expires_at || null), daysLeft: r.user.role === "admin" ? null : daysLeft(r.user.expires_at) } });
     } catch (e) { log.error("app session error:", e?.message); res.status(500).json({ valid: false, reason: "server" }); }
   });
 
