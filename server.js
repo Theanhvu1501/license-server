@@ -13,6 +13,8 @@ const createProviders = require("./providers");
 const createTelegram = require("./telegram");
 const createAppAuth = require("./app-auth");
 const createChannels = require("./channels");
+const createSteamManage = require("./steammanage");
+const { APP_PERMISSION_ENTRIES, APP_DEFAULT_KEYS, migrateAppFeatures } = require("./app-features");
 
 const app = express();
 app.use(cors());
@@ -68,6 +70,12 @@ const PERMISSION_CATALOG = [
   { key: "roles:create", label: "Tạo vai trò", group: "Hệ thống" },
   { key: "roles:update", label: "Sửa quyền của vai trò", group: "Hệ thống" },
   { key: "roles:delete", label: "Xóa vai trò", group: "Hệ thống" },
+
+  { key: "steammanage:read", label: "SteamManage: xem danh sách user", group: "SteamManage" },
+  { key: "steammanage:manage", label: "SteamManage: tạo/sửa/xóa user", group: "SteamManage" },
+
+  // App Features - Các tab trên app Electron (spread từ app-features.js)
+  ...APP_PERMISSION_ENTRIES,
 ];
 const ALL_PERMISSIONS = PERMISSION_CATALOG.map((p) => p.key);
 const PERMISSION_KEYS = new Set(ALL_PERMISSIONS);
@@ -76,7 +84,7 @@ const PERMISSION_KEYS = new Set(ALL_PERMISSIONS);
 // để không ai tự khóa mình ra khỏi hệ thống. "user" chỉ được seed quyền ở lần tạo đầu tiên.
 const SYSTEM_ROLES = [
   { name: "admin", label: "Admin", description: "Toàn quyền hệ thống. Không thể chỉnh quyền.", permissions: [] },
-  { name: "user", label: "User", description: "Người dùng thường: xem các máy của mình.", permissions: ["machines:read:own", "monitor:read:own", "telegram:use", "channels:read:own", "channels:manage:own", "youtube:own", "providers:own", "telegram:own"] },
+  { name: "user", label: "User", description: "Người dùng thường: xem các máy của mình.", permissions: ["machines:read:own", "monitor:read:own", "telegram:use", "channels:read:own", "channels:manage:own", "youtube:own", "providers:own", "telegram:own", ...APP_DEFAULT_KEYS] },
 ];
 
 // Quyền mới thêm vào danh mục SAU khi DB đã có vai trò: cấp một lần cho vai trò hệ thống "user".
@@ -248,6 +256,9 @@ async function initDb() {
     await dbRun("INSERT INTO meta (key, value) VALUES (?, ?)", [`grant:${g.id}`, new Date().toISOString()]);
   }
 
+  // Migration: cấp 16 quyền app (trừ trend-research) cho các role hiện có (trừ admin)
+  await migrateAppFeatures({ dbAll, dbRun, dbGet });
+
   await monitor.initDb();
   await providers.initDb();
   await channels.initDb();
@@ -418,6 +429,10 @@ const channels = createChannels({ app, run: dbRun, get: dbGet, all: dbAll, authe
 const telegram = createTelegram({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, loadAlertsFor: (id) => monitor.alertsForUser(id), getPermissions: getRolePermissions });
 const providers = createProviders({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission });
 providers.setOnSynced(() => channels.refreshExpiries());
+
+// SteamManage (SQL Server VPS)
+const steammanage = createSteamManage({ dbAll, dbGet, dbRun, requireAuth: authenticate, requirePerm: requirePermission });
+steammanage.setupRoutes(app);
 
 // ================== STATIC FRONTEND ==================
 app.use(express.static(path.join(__dirname, "public")));
