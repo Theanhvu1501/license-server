@@ -10,8 +10,10 @@ async function boot() {
   const run = (s, p = []) => new Promise((res, rej) => db.run(s, p, function (e) { e ? rej(e) : res({ changes: this.changes, lastID: this.lastID }); }));
   const get = (s, p = []) => new Promise((res, rej) => db.get(s, p, (e, r) => (e ? rej(e) : res(r))));
   const all = (s, p = []) => new Promise((res, rej) => db.all(s, p, (e, r) => (e ? rej(e) : res(r))));
-  await run("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT)");
-  await run("CREATE TABLE machines (machine_id TEXT PRIMARY KEY, user_id INTEGER)");
+  await run("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, display_name TEXT)");
+  await run("CREATE TABLE machines (machine_id TEXT PRIMARY KEY, user_id INTEGER, note TEXT, hostname TEXT)");
+  await run("CREATE TABLE proxy_providers (id INTEGER PRIMARY KEY, name TEXT, owner_id INTEGER)");
+  await run("CREATE TABLE provider_proxies (provider_id INTEGER, addr TEXT, ip TEXT, expires_at TEXT)");
   const app = express(); app.use(express.json());
   const notified = [];
   const mod = createChannels({
@@ -20,6 +22,7 @@ async function boot() {
     verifyAppToken: async (t) => (t === "T" ? { ok: true, user: { id: 1, username: "u1" }, machine: { machine_id: "M1" } } : { ok: false, code: 401, reason: "token" }),
   });
   await mod.initDb();
+  await run("INSERT INTO users (id, username, display_name) VALUES (1,'u1','U1')");
   await run("INSERT INTO channel_configs (user_id, machine_id, name, created_at, updated_at) VALUES (1,'M1','K1','x','x')");
   await run("INSERT INTO channel_configs (user_id, machine_id, name, created_at, updated_at) VALUES (1,'M2','K2','x','x')");
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
@@ -27,6 +30,23 @@ async function boot() {
   const call = async (m, p, body, token = "T") => { const r = await fetch(base + p, { method: m, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, data: await r.json().catch(() => ({})) }; };
   return { run, get, all, call, notified, close: () => { server.close(); db.close(); } };
 }
+
+test("app đổi tên kênh: lưu tên mới, chặn trùng tên, không đụng kênh máy khác", async () => {
+  const t = await boot();
+  try {
+    const r = await t.call("PUT", "/api/app/channel-configs/1", { name: "K1_MOI", version: 1 });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.name, "K1_MOI");
+    assert.equal((await t.get("SELECT name FROM channel_configs WHERE id = 1")).name, "K1_MOI");
+
+    const dup = await t.call("PUT", "/api/app/channel-configs/1", { name: "K2", version: 2 });
+    assert.equal(dup.status, 409);
+    assert.equal(dup.data.code, "name");
+    assert.equal((await t.get("SELECT name FROM channel_configs WHERE id = 1")).name, "K1_MOI", "trùng tên thì giữ nguyên");
+
+    assert.equal((await t.call("PUT", "/api/app/channel-configs/2", { name: "X" })).status, 404, "kênh máy khác bị chặn");
+  } finally { t.close(); }
+});
 
 test("app xóa video: theo danh sách id chỉ xóa đúng các video đã chọn, báo web nạp lại", async () => {
   const t = await boot();

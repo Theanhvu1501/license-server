@@ -6,7 +6,7 @@ Cập nhật lần cuối: sau commit "hạn proxy tự tra + cột Hôm nay/L�
 - Máy chủ giữ bản gốc cấu hình kênh. Web và app đều sửa qua máy chủ, không bên nào giữ bản riêng.
 - Cấu hình kênh: hai đầu cùng sửa được (web: mọi máy; app: chỉ máy của mình). Trạng thái chạy: app gửi lên, web chỉ xem.
 - Hai nơi sửa cùng lúc: số `version` của kênh, người lưu sau nhận 409 "vừa được sửa ở nơi khác".
-- App chỉ sửa kênh, không tạo/xóa, không đổi tên/máy/chủ (làm ở web). Mất mạng thì app khóa nút sửa, không xếp hàng ghi bù.
+- App chỉ sửa kênh của máy mình, không đổi máy/chủ. App đổi được tên kênh (server kiểm trùng tên như khi tạo); app tự đổi thư mục/khoá cục bộ theo tên mới. Mất mạng thì app khóa nút sửa, không xếp hàng ghi bù.
 - Gmail, mật khẩu Gmail, 2FA chỉ nằm trong app. User/mật khẩu proxy nằm trên máy chủ (mã hóa AES-256-GCM, purpose "proxy").
 - Web là giám sát, không điều khiển máy từ xa.
 

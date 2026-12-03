@@ -415,7 +415,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     const proxyChanged = hostPortOf(after.proxy || "") !== hostPortOf(row.proxy || "");
     if (!changes.length && !moved) { if (after.proxy) triggerLookup(after.proxy, row.user_id); return { code: 200, json: await one(row.id) }; }
     try { await updateRec(row.id, machineId, after); }
-    catch (e) { if (isUnique(e)) return { code: 409, json: { message: `Tên kênh “${after.name}” đã tồn tại` } }; throw e; }
+    catch (e) { if (isUnique(e)) return { code: 409, json: { message: `Tên kênh “${after.name}” đã tồn tại`, code: "name" } }; throw e; }
     if (proxyChanged) { await run("UPDATE channel_configs SET proxy_exp_at = NULL, proxy_exp_prov = NULL WHERE id = ?", [row.id]); }
     if (after.proxy && (proxyChanged || !row.proxy_exp_at)) triggerLookup(after.proxy, row.user_id);
     const parts = changes.slice(0, 8).map((c) => `${c.label}: ${c.from} → ${c.to}`);
@@ -891,13 +891,14 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     res.json({ days, serverTime: nowMs, machineId: a.machine.machine_id, channels });
   }));
 
-  // App sửa kênh của máy này. KHÔNG được: đổi tên (tên là tên thư mục trên máy), đổi máy, đổi chủ, tạo hoặc xóa kênh (làm ở web).
+  // App sửa kênh của máy này. KHÔNG được: đổi máy, đổi chủ, tạo hoặc xóa kênh (làm ở web).
+  // Đổi tên được phép (app tự đổi tên thư mục/khoá cục bộ theo tên mới); trùng tên trả 409 như khi tạo.
   app.put("/api/app/channel-configs/:id", guard(async (req, res) => {
     const a = await appAuth(req, res); if (!a) return;
     const row = await get("SELECT * FROM channel_configs WHERE id = ? AND user_id = ? AND machine_id = ?", [toId(req.params.id), a.user.id, a.machine.machine_id]);
     if (!row) return res.status(404).json({ message: "Kênh không thuộc máy này" });
     const body = { ...(req.body && typeof req.body === "object" ? req.body : {}) };
-    for (const k of ["name", "machineId", "userId", "id"]) delete body[k];
+    for (const k of ["machineId", "userId", "id"]) delete body[k];
     const r = await doUpdate(row, body, { id: a.user.id, username: `${a.user.username} (app)` }, { allowMachine: false });
     res.status(r.code).json(r.json);
   }, { lock: true }));
