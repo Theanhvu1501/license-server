@@ -13,6 +13,7 @@ const createProviders = require("./providers");
 const createTelegram = require("./telegram");
 const createAppAuth = require("./app-auth");
 const createChannels = require("./channels");
+const createUiSelectors = require("./ui-selectors");
 const createSteamManage = require("./steammanage");
 const { APP_PERMISSION_ENTRIES, APP_DEFAULT_KEYS, migrateAppFeatures } = require("./app-features");
 const { parseExpiry, accountState, machineAllowed } = require("./account-expiry");
@@ -263,6 +264,7 @@ async function initDb() {
   await monitor.initDb();
   await providers.initDb();
   await channels.initDb();
+  await uiSelectors.initDb();
   // Dọn khóa YouTube mồ côi (của tài khoản đã bị xóa trước khi có bước dọn này). owner_id = 0 là khóa chung nên giữ lại.
   await dbRun("DELETE FROM yt_keys WHERE owner_id != 0 AND owner_id NOT IN (SELECT id FROM users)");
   await dbRun("DELETE FROM provider_proxies WHERE provider_id IN (SELECT id FROM proxy_providers WHERE owner_id != 0 AND owner_id NOT IN (SELECT id FROM users))");
@@ -431,6 +433,7 @@ const realtime = createRealtime({
   notifyMachine: (machineId) => monitor.notifyMachine(machineId),
 });
 const channels = createChannels({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, verifyAppToken: appAuth.verifyAppToken, isOnline: (id) => monitor.isOnline(id), lookupExpiry: (addr, o) => providers.findExpiry(addr, o), onChanged: (userId, ...machineIds) => realtime.changed(userId, ...machineIds), onProgress: (userId) => realtime.progress(userId) });
+const uiSelectors = createUiSelectors({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, verifyAppToken: appAuth.verifyAppToken });
 const telegram = createTelegram({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission, loadAlertsFor: (id) => monitor.alertsForUser(id), getPermissions: getRolePermissions });
 const providers = createProviders({ app, run: dbRun, get: dbGet, all: dbAll, authenticate, requirePermission });
 providers.setOnSynced(() => channels.refreshExpiries());

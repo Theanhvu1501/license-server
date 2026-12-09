@@ -388,6 +388,8 @@
     <script src="/js/notifications.js"></script>
     <script src="/js/telegram-view.js"></script>
     <script src="/js/youtube-key-view.js"></script>
+    <script src="/js/ui-selectors-schema.js"></script>
+    <script src="/js/ui-selectors-view.js"></script>
     <script>
       // ---------- Guard ----------
       let me = Auth.user();
@@ -429,6 +431,8 @@
           mount: (root) => TelegramView.mountAdmin(root) },
         { id: "youtube", label: "API key YouTube", sub: "Key của bạn và key dùng chung (dự phòng cho tài khoản chưa tự đặt key)", icon: "key", can: (c) => c("youtube:manage") || c("youtube:own"),
           mount: (root) => YoutubeKeyView.mount(root) },
+        { id: "ui-selectors", label: "Selector YouTube Studio", sub: "Phần tử app bấm vào ở từng bước upload. Sửa ở đây khi YouTube đổi giao diện, không cần cập nhật app", icon: "settings", can: () => me.role === "admin",
+          mount: (root) => UiSelectorsView.mount(root) },
       ];
       const SET_KEY = "settings_section";
       function mountSettings() {
