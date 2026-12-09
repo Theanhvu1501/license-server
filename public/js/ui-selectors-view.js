@@ -27,8 +27,14 @@
     const s = document.createElement("style"); s.id = "us-css"; s.textContent = CSS; document.head.appendChild(s);
   }
 
-  // Cú pháp CSS hợp lệ? (để trình duyệt tự kiểm, server chỉ kiểm hình thức)
-  function syntaxOk(sel) { try { document.createDocumentFragment().querySelector(sel); return true; } catch { return false; } }
+  // Cú pháp hợp lệ? (để trình duyệt tự kiểm, server chỉ kiểm hình thức). Chỗ trống {x} thay bằng 1 trước khi kiểm.
+  function syntaxOk(sel) {
+    const s = String(sel).replace(/\{\w+\}/g, "1");
+    if (S.isXPath(s)) {
+      try { document.createExpression(s.replace(/^xpath=/i, ""), null); return true; } catch { return false; }
+    }
+    try { document.createDocumentFragment().querySelector(s); return true; } catch { return false; }
+  }
   const toLines = (txt) => String(txt || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
   const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
 
@@ -39,24 +45,42 @@
       const box = root.querySelector("#us-root");
       let state = null; // { version, selectors, defaults, updatedAt, updatedBy }
       let busy = false;
+      let section = S.SECTIONS[0].id;
+      try { const s = sessionStorage.getItem("us_section"); if (S.SECTIONS.some((x) => x.id === s)) section = s; } catch {}
+      // Nội dung đang gõ dở ở các tab khác: giữ lại khi chuyển tab (chỉ dựng lại khi tải từ server).
+      let draft = null;
+
+      // Đọc toàn bộ ô nhập (kể cả tab đang ẩn) vào draft.
+      function collect() {
+        box.querySelectorAll(".us-row").forEach((row) => { draft[row.dataset.key] = row.querySelector("textarea").value; });
+      }
 
       function paint(err) {
         if (err) { box.innerHTML = `<div class="card"><div class="empty">${icon("alert")}<strong>Không tải được</strong>${esc(err)}</div></div>`; return; }
+        if (!draft) { draft = {}; for (const f of S.FIELDS) draft[f.key] = (state.selectors[f.key] || []).join("\n"); }
+        const sec = S.SECTIONS.find((x) => x.id === section);
         const groups = [];
-        for (const f of S.FIELDS) { let g = groups.find((x) => x.name === f.group); if (!g) groups.push((g = { name: f.group, fields: [] })); g.fields.push(f); }
+        for (const f of S.FIELDS.filter((x) => x.section === section)) { let g = groups.find((x) => x.name === f.group); if (!g) groups.push((g = { name: f.group, fields: [] })); g.fields.push(f); }
+        const changedIn = (sid) => S.FIELDS.filter((f) => f.section === sid && !same(state.selectors[f.key], state.defaults[f.key])).length;
         const nChanged = S.FIELDS.filter((f) => !same(state.selectors[f.key], state.defaults[f.key])).length;
         box.innerHTML = `
-          <div class="cv-note">${icon("alert")}<span>Mỗi dòng là một selector CSS; <b>dòng trên được ưu tiên</b>. App thử lần lượt và bấm vào phần tử <b>đang hiện</b> đầu tiên khớp.
-            Khi YouTube đổi giao diện: thêm selector mới lên <b>đầu</b>, giữ cái cũ phía dưới để dự phòng. Lưu xong, các máy dùng ngay ở lần upload kế tiếp (không cần cập nhật app).
+          <div class="cv-note">${icon("alert")}<span>Mỗi dòng là một selector: CSS, hoặc XPath có tiền tố <code>xpath=</code>. <b>Dòng trên được ưu tiên</b>; app thử lần lượt và dùng phần tử khớp đầu tiên (ưu tiên cái <b>đang hiện</b>).
+            Chỗ trống như <code>{n}</code> được app điền lúc chạy (xem “Chỗ trống” ở từng mục).
+            Khi YouTube đổi giao diện: thêm selector mới lên <b>đầu</b>, giữ cái cũ phía dưới để dự phòng. Lưu xong, các máy dùng ngay ở lần chạy kế tiếp (không cần cập nhật app).
             Nếu server lỗi hoặc mất mạng, app dùng bản đã lưu trên máy, cuối cùng là bộ mặc định đóng gói sẵn.</span></div>
           <div class="muted" style="font-size:12px">Phiên bản <b>${esc(state.version)}</b> · sửa lần cuối ${esc(new Date(state.updatedAt).toLocaleString("vi-VN"))} bởi ${esc(state.updatedBy)} · ${nChanged ? `<b>${nChanged}</b> mục khác mặc định` : "đang dùng toàn bộ mặc định"}</div>
+          <div class="seg us-tabs" role="tablist">${S.SECTIONS.map((s) => `<button type="button" role="tab" data-sec="${s.id}" class="${s.id === section ? "active" : ""}" aria-selected="${s.id === section}">${esc(s.label)}${changedIn(s.id) ? ` <span class="badge plain badge-warning">${changedIn(s.id)}</span>` : ""}</button>`).join("")}</div>
+          <div class="muted" style="font-size:12px;margin-top:-8px">${esc(sec.hint)}</div>
           ${groups.map((g) => `<div class="card us-group" style="padding:var(--space-lg)"><h3>${esc(g.name)}</h3>${g.fields.map((f) => {
             const cur = state.selectors[f.key] || [], def = state.defaults[f.key] || [];
             const changed = !same(cur, def);
+            const text = draft[f.key] ?? cur.join("\n");
+            const vars = f.vars ? Object.entries(f.vars).map(([k, v]) => `<code>{${esc(k)}}</code> ${esc(v)}`).join(" · ") : "";
             return `<div class="us-row" data-key="${esc(f.key)}">
               <div class="us-label"><strong>${esc(f.label)}</strong><code>${esc(f.key)}</code><br>
-                ${changed ? `<span class="badge plain badge-warning">Đã sửa</span>` : `<span class="badge plain badge-success">Mặc định</span>`}${f.optional ? ` <span class="badge plain">Có thể để trống</span>` : ""}</div>
-              <div><textarea spellcheck="false" rows="${Math.max(2, cur.length + 1)}" placeholder="${f.optional ? "(để trống = không dùng)" : "Mỗi dòng một selector"}">${esc(cur.join("\n"))}</textarea>
+                ${changed ? `<span class="badge plain badge-warning">Đã sửa</span>` : `<span class="badge plain badge-success">Mặc định</span>`}${f.optional ? ` <span class="badge plain">Có thể để trống</span>` : ""}
+                ${vars ? `<div class="muted" style="font-size:11px;margin-top:6px">Chỗ trống: ${vars}</div>` : ""}</div>
+              <div><textarea spellcheck="false" rows="${Math.max(2, toLines(text).length + 1)}" placeholder="${f.optional ? "(để trống = không dùng)" : "Mỗi dòng một selector"}">${esc(text)}</textarea>
                 <div class="us-err hidden"></div>
                 <div class="us-actions">${changed ? `<button type="button" class="btn btn-secondary btn-sm us-reset">Về mặc định</button>` : ""}
                   <span class="muted" style="font-size:11px">Mặc định: <code>${esc(def.join("  |  ") || "(trống)")}</code></span></div></div>
@@ -71,43 +95,64 @@
 
         box.querySelectorAll(".us-row").forEach((row) => {
           const ta = row.querySelector("textarea");
-          ta.addEventListener("input", () => check(row));
+          ta.addEventListener("input", () => { draft[row.dataset.key] = ta.value; check(row); });
           const rs = row.querySelector(".us-reset");
-          if (rs) rs.onclick = () => { ta.value = (state.defaults[row.dataset.key] || []).join("\n"); check(row); };
+          if (rs) rs.onclick = () => { ta.value = (state.defaults[row.dataset.key] || []).join("\n"); draft[row.dataset.key] = ta.value; check(row); };
+          if (ta.value !== (state.selectors[row.dataset.key] || []).join("\n")) check(row);
+        });
+        box.querySelectorAll("[data-sec]").forEach((b) => b.onclick = () => {
+          collect(); section = b.dataset.sec;
+          try { sessionStorage.setItem("us_section", section); } catch {}
+          paint();
         });
         box.querySelector("#us-save").onclick = saveAll;
         box.querySelector("#us-hist-btn").onclick = showHistory;
       }
 
-      // Kiểm một dòng cấu hình: trả danh sách lỗi (rỗng = ổn) và tô đỏ ô sai.
-      function check(row) {
-        const f = S.BY_KEY.get(row.dataset.key);
-        const list = toLines(row.querySelector("textarea").value);
+      // Kiểm nội dung một ô: trả { list, errs }.
+      function checkText(key, text) {
+        const f = S.BY_KEY.get(key);
+        const list = toLines(text);
         const errs = [];
         if (!list.length && !f.optional) errs.push("Cần ít nhất 1 selector");
         if (list.length > S.MAX_ITEMS) errs.push(`Tối đa ${S.MAX_ITEMS} selector`);
         for (const s of list) {
+          const bad = S.placeholders(s).find((p) => !(f.vars && Object.prototype.hasOwnProperty.call(f.vars, p)));
           if (s.length > S.MAX_LEN) errs.push(`Quá dài (>${S.MAX_LEN} ký tự): ${s.slice(0, 40)}…`);
-          else if (!syntaxOk(s)) errs.push(`Sai cú pháp CSS: ${s}`);
+          else if (bad) errs.push(`Chỗ trống {${bad}} không dùng được ở mục này`);
+          else if (!syntaxOk(s)) errs.push(`Sai cú pháp ${S.isXPath(s) ? "XPath" : "CSS"}: ${s}`);
         }
-        const e = row.querySelector(".us-err");
-        e.textContent = errs.join(" · "); e.classList.toggle("hidden", !errs.length);
-        row.querySelector("textarea").classList.toggle("bad", errs.length > 0);
         return { list, errs };
+      }
+      // Kiểm một ô đang hiện và tô đỏ nếu sai.
+      function check(row) {
+        const r = checkText(row.dataset.key, row.querySelector("textarea").value);
+        const e = row.querySelector(".us-err");
+        e.textContent = r.errs.join(" · "); e.classList.toggle("hidden", !r.errs.length);
+        row.querySelector("textarea").classList.toggle("bad", r.errs.length > 0);
+        return r;
       }
 
       async function saveAll() {
         if (busy) return;
-        const selectors = {}; let bad = null;
-        box.querySelectorAll(".us-row").forEach((row) => { const r = check(row); selectors[row.dataset.key] = r.list; if (r.errs.length && !bad) bad = row; });
-        if (bad) { bad.scrollIntoView({ block: "center" }); bad.querySelector("textarea").focus(); return toast("Có selector chưa hợp lệ, kiểm tra ô tô đỏ", "error"); }
-        const changedKeys = S.FIELDS.filter((f) => !same(selectors[f.key], state.selectors[f.key])).map((f) => f.label);
+        collect();
+        // Kiểm MỌI mục ở cả 3 tab (draft giữ nội dung của tab đang ẩn).
+        const selectors = {}; let badKey = null;
+        for (const f of S.FIELDS) { const r = checkText(f.key, draft[f.key]); selectors[f.key] = r.list; if (r.errs.length && !badKey) badKey = f.key; }
+        if (badKey) {
+          const f = S.BY_KEY.get(badKey);
+          if (f.section !== section) { section = f.section; paint(); }
+          const row = box.querySelector(`.us-row[data-key="${badKey}"]`);
+          if (row) { check(row); row.scrollIntoView({ block: "center" }); row.querySelector("textarea").focus(); }
+          return toast(`Có selector chưa hợp lệ (${f.label}), kiểm tra ô tô đỏ`, "error");
+        }
+        const changedKeys = S.FIELDS.filter((f) => !same(selectors[f.key], state.selectors[f.key])).map((f) => `${S.SECTIONS.find((s) => s.id === f.section).label} › ${f.label}`);
         if (!changedKeys.length) return toast("Chưa có thay đổi nào");
-        if (!(await confirmDialog({ title: "Lưu cấu hình selector?", message: `Sửa ${changedKeys.length} mục: ${changedKeys.join(", ")}. Mọi máy sẽ dùng cấu hình mới ở lần upload kế tiếp.`, confirmText: "Lưu", danger: false, iconName: "settings" }))) return;
+        if (!(await confirmDialog({ title: "Lưu cấu hình selector?", message: `Sửa ${changedKeys.length} mục: ${changedKeys.join(", ")}. Mọi máy sẽ dùng cấu hình mới ở lần chạy kế tiếp.`, confirmText: "Lưu", danger: false, iconName: "settings" }))) return;
         busy = true; const btn = box.querySelector("#us-save"); btn.disabled = true; btn.textContent = "Đang lưu…";
         try {
           state = await api("/api/admin/ui-selectors", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: state.version, selectors, note: box.querySelector("#us-note").value }) });
-          paint(); toast(`Đã lưu (phiên bản ${state.version})`);
+          draft = null; paint(); toast(`Đã lưu (phiên bản ${state.version})`);
         } catch (e) {
           toast(e.message, "error"); btn.disabled = false; btn.textContent = "Lưu cấu hình";
           if (/nơi khác/.test(e.message)) load();
@@ -130,13 +175,13 @@
           host.querySelectorAll("[data-restore]").forEach((b) => b.onclick = async () => {
             const v = Number(b.dataset.restore);
             if (!(await confirmDialog({ title: `Khôi phục phiên bản ${v}?`, message: "Tạo phiên bản mới có nội dung giống phiên bản này. Mọi máy dùng ngay ở lần upload kế tiếp.", confirmText: "Khôi phục", danger: false }))) return;
-            try { state = await api("/api/admin/ui-selectors/restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: v }) }); paint(); toast(`Đã khôi phục (phiên bản mới ${state.version})`); }
+            try { state = await api("/api/admin/ui-selectors/restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: v }) }); draft = null; paint(); toast(`Đã khôi phục (phiên bản mới ${state.version})`); }
             catch (e) { toast(e.message, "error"); }
           });
         } catch (e) { host.innerHTML = `<div class="card"><div class="empty small">${esc(e.message)}</div></div>`; }
       }
 
-      async function load() { try { state = await api("/api/admin/ui-selectors"); paint(); } catch (e) { paint(e.message); } }
+      async function load() { try { state = await api("/api/admin/ui-selectors"); draft = null; paint(); } catch (e) { paint(e.message); } }
       load();
       return { reload: load };
     },

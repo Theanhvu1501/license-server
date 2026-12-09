@@ -117,3 +117,27 @@ test("khóa mới thêm vào schema sau này: bản đã lưu tự được bổ
     assert.deepEqual(r.data.selectors.addThumbnail, S.defaults().addThumbnail);
   } finally { t.close(); }
 });
+
+test("schema: chia 3 mục Auto Upload / Tự động hóa-Mẻ / Dùng chung; khóa nào cũng thuộc 1 mục", () => {
+  assert.deepEqual(S.SECTIONS.map((s) => s.id), ["upload", "automation", "shared"]);
+  for (const f of S.FIELDS) assert.ok(S.SECTIONS.some((s) => s.id === f.section), f.key);
+  assert.equal(S.BY_KEY.get("addThumbnail").section, "upload");
+  assert.equal(S.BY_KEY.get("schedScheduleButton").section, "automation");
+  assert.equal(S.BY_KEY.get("nextButton").section, "shared");
+  // chỗ trống trong mặc định phải được khai báo ở vars của khóa
+  for (const f of S.FIELDS) for (const s of f.defaults) for (const p of S.placeholders(s)) assert.ok(f.vars && p in f.vars, `${f.key}: {${p}}`);
+});
+
+test("chỗ trống {x}: chỉ cho dùng chỗ trống của đúng khóa; XPath được chấp nhận", async () => {
+  const t = await boot();
+  try {
+    const ok = await t.call("PUT", "/api/admin/ui-selectors", { version: 1, selectors: { ...S.defaults(), thumbVideoTitle: ["xpath=(//ytcp-video-row//a)[{n}]", "(//a[@id='video-title'])[{n}]"] } }, "ADMIN");
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.data.selectors.thumbVideoTitle, ["xpath=(//ytcp-video-row//a)[{n}]", "(//a[@id='video-title'])[{n}]"]);
+    const bad = await t.call("PUT", "/api/admin/ui-selectors", { version: 2, selectors: { thumbVideoTitle: ["(//a)[{row}]"] } }, "ADMIN");
+    assert.equal(bad.status, 400);
+    assert.match(bad.data.message, /\{row\}/);
+    const noVars = await t.call("PUT", "/api/admin/ui-selectors", { version: 2, selectors: { doneButton: ["#done-{n}"] } }, "ADMIN");
+    assert.equal(noVars.status, 400, "khóa không có chỗ trống thì không được dùng {x}");
+  } finally { t.close(); }
+});
