@@ -39,12 +39,31 @@ test("app đổi tên kênh: lưu tên mới, chặn trùng tên, không đụng
     assert.equal(r.data.name, "K1_MOI");
     assert.equal((await t.get("SELECT name FROM channel_configs WHERE id = 1")).name, "K1_MOI");
 
-    const dup = await t.call("PUT", "/api/app/channel-configs/1", { name: "K2", version: 2 });
+    // Trùng tên với kênh CÙNG máy -> chặn
+    await t.run("INSERT INTO channel_configs (user_id, machine_id, name, created_at, updated_at) VALUES (1,'M1','K3','x','x')");
+    const dup = await t.call("PUT", "/api/app/channel-configs/1", { name: "k3", version: 2 });
     assert.equal(dup.status, 409);
     assert.equal(dup.data.code, "name");
     assert.equal((await t.get("SELECT name FROM channel_configs WHERE id = 1")).name, "K1_MOI", "trùng tên thì giữ nguyên");
 
+    // Trùng tên với kênh ở MÁY KHÁC -> được phép (máy này không thấy/xóa được kênh đó)
+    const other = await t.call("PUT", "/api/app/channel-configs/1", { name: "K2", version: 2 });
+    assert.equal(other.status, 200);
+    assert.equal(other.data.name, "K2");
+
     assert.equal((await t.call("PUT", "/api/app/channel-configs/2", { name: "X" })).status, 404, "kênh máy khác bị chặn");
+  } finally { t.close(); }
+});
+
+test("app tạo kênh: tên trùng kênh máy khác vẫn tạo được; trùng cùng máy thì 409; xóa rồi tạo lại được", async () => {
+  const t = await boot();
+  try {
+    const a = await t.call("POST", "/api/app/channel-configs", { name: "K2" });
+    assert.equal(a.status, 201, "K2 chỉ có ở máy M2 -> M1 tạo được");
+    const b = await t.call("POST", "/api/app/channel-configs", { name: "k2" });
+    assert.equal(b.status, 409, "trùng tên trong cùng máy M1");
+    assert.equal((await t.call("DELETE", "/api/app/channel-configs/" + a.data.id)).status, 200);
+    assert.equal((await t.call("POST", "/api/app/channel-configs", { name: "K2" })).status, 201, "xóa rồi tạo lại được");
   } finally { t.close(); }
 });
 

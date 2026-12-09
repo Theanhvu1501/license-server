@@ -62,7 +62,9 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       const have = (await all("SELECT name FROM pragma_table_info('channel_configs')")).map((r) => r.name);
       if (!have.includes(col)) await run(`ALTER TABLE channel_configs ADD COLUMN ${col} ${type}`);
     }
-    await run("CREATE UNIQUE INDEX IF NOT EXISTS uq_chcfg_name ON channel_configs(user_id, name COLLATE NOCASE)");
+    // Tên kênh chỉ duy nhất trong MỘT MÁY (app chỉ thấy/xóa kênh của máy mình; kênh trùng tên ở máy khác không được chặn tạo).
+    await run("DROP INDEX IF EXISTS uq_chcfg_name");
+    await run("CREATE UNIQUE INDEX IF NOT EXISTS uq_chcfg_name_machine ON channel_configs(user_id, COALESCE(machine_id, ''), name COLLATE NOCASE)");
     await run("CREATE INDEX IF NOT EXISTS idx_chcfg_machine ON channel_configs(machine_id)");
     // Danh sách video của kênh + trạng thái (thay cho tab riêng của từng kênh trong Sheet: cột A url, B tải/render, C upload).
     // Trạng thái là CHUỖI giống hệt Sheet cũ vì runner của app quyết định việc cần làm dựa trên chính các chuỗi đó.
@@ -523,7 +525,8 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     }
     const count = (await get("SELECT COUNT(*) AS c FROM channel_configs WHERE user_id = ?", [src.user_id])).c;
     if (count + clean.length > MAX_PER_USER) return res.status(400).json({ message: `Mỗi tài khoản tối đa ${MAX_PER_USER} kênh (đang có ${count})` });
-    const taken = await all("SELECT name FROM channel_configs WHERE user_id = ?", [src.user_id]);
+    // Tên chỉ cần không trùng trong CÙNG máy đích.
+    const taken = await all("SELECT name FROM channel_configs WHERE user_id = ? AND COALESCE(machine_id, '') = ?", [src.user_id, machineId || ""]);
     const set = new Set(taken.map((t) => t.name.toLowerCase()));
     const dup = clean.find((x) => set.has(x.toLowerCase()));
     if (dup) return res.status(409).json({ message: `Tên kênh “${dup}” đã tồn tại` });
@@ -572,7 +575,9 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
     if (parsed.items.length > MAX_IMPORT_ROWS) { res.status(400).json({ message: `File quá lớn: tối đa ${MAX_IMPORT_ROWS} kênh mỗi lần nhập` }); return null; }
 
     const existingRows = await all("SELECT * FROM channel_configs WHERE user_id = ?", [owner.id]);
-    const byName = new Map(existingRows.map((r) => [r.name.toLowerCase(), r]));
+    // Tên kênh chỉ duy nhất TRONG MỘT MÁY: có chỉ định máy thì chỉ khớp/xóa kênh của đúng máy đó.
+    const scopedRows = machine !== undefined ? existingRows.filter((r) => (r.machine_id || null) === (machine || null)) : existingRows;
+    const byName = new Map(scopedRows.map((r) => [r.name.toLowerCase(), r]));
     const seen = new Map();
     const items = [];
     for (const it of parsed.items) {
@@ -598,7 +603,7 @@ module.exports = function createChannels({ app, run, get, all, authenticate, ver
       }
     }
     const removals = body.removeMissing === true
-      ? existingRows.filter((r) => !seen.has(r.name.toLowerCase()) && !items.some((i) => i.action === "error" && String(i.name).toLowerCase() === r.name.toLowerCase()))
+      ? scopedRows.filter((r) => !seen.has(r.name.toLowerCase()) && !items.some((i) => i.action === "error" && String(i.name).toLowerCase() === r.name.toLowerCase()))
           .map((r) => ({ id: r.id, name: r.name }))
       : [];
     const creates = items.filter((i) => i.action === "create").length;
