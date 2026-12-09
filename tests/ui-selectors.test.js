@@ -41,7 +41,7 @@ test("lần đầu: phiên bản 1 = bộ mặc định; app đọc được, c�
     assert.equal(r.status, 200);
     assert.equal(r.data.version, 1);
     assert.deepEqual(r.data.selectors, S.defaults());
-    assert.deepEqual(r.data.selectors.addThumbnail, ["ytcp-thumbnail-editor #add-photo-icon"]);
+    assert.deepEqual(r.data.selectors.addThumbnail, ["ytcp-thumbnail-editor #add-photo-icon", "#add-photo-icon"]);
     const again = await t.call("GET", "/api/app/ui-selectors", null, "APP", { "If-None-Match": r.etag });
     assert.equal(again.status, 304);
     assert.equal((await t.call("GET", "/api/app/ui-selectors", null, "BAD")).status, 401);
@@ -139,5 +139,56 @@ test("chỗ trống {x}: chỉ cho dùng chỗ trống của đúng khóa; XPath
     assert.match(bad.data.message, /\{row\}/);
     const noVars = await t.call("PUT", "/api/admin/ui-selectors", { version: 2, selectors: { doneButton: ["#done-{n}"] } }, "ADMIN");
     assert.equal(noVars.status, 400, "khóa không có chỗ trống thì không được dùng {x}");
+  } finally { t.close(); }
+});
+
+// Mô phỏng DB đã có cấu hình từ TRƯỚC khi đổi mặc định (addThumbnail chỉ có 1 dòng).
+async function bootWithSaved(saved, { upgradesDone = false } = {}) {
+  const sqlite = new sqlite3.Database(":memory:");
+  const run = (s, p = []) => new Promise((res, rej) => sqlite.run(s, p, function (e) { e ? rej(e) : res(this); }));
+  const get = (s, p = []) => new Promise((res, rej) => sqlite.get(s, p, (e, r) => (e ? rej(e) : res(r))));
+  const all = (s, p = []) => new Promise((res, rej) => sqlite.all(s, p, (e, r) => (e ? rej(e) : res(r))));
+  await run("CREATE TABLE ui_selector_config (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL, version INTEGER NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)");
+  await run("CREATE TABLE ui_selector_history (version INTEGER PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, note TEXT)");
+  await run("INSERT INTO ui_selector_config VALUES (1, ?, 1, 'x', 'system')", [JSON.stringify(saved)]);
+  await run("INSERT INTO ui_selector_history VALUES (1, ?, 'x', 'system', 'Mặc định ban đầu')", [JSON.stringify(saved)]);
+  if (upgradesDone) {
+    await run("CREATE TABLE ui_selector_upgrades (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL, changed INTEGER NOT NULL)");
+    for (const u of S.DEFAULT_UPGRADES) await run("INSERT INTO ui_selector_upgrades VALUES (?, 'x', 1)", [u.id]);
+  }
+  const mod = createUiSelectors({ app: express(), run, get, all, authenticate: () => {}, verifyAppToken: async () => ({ ok: false }), log: { error() {}, info() {} } });
+  await mod.initDb();
+  return { mod, get, all, close: () => sqlite.close() };
+}
+
+test("nâng mặc định: khóa còn mặc định cũ -> tự lên phiên bản mới với mặc định mới; chỉ chạy 1 lần", async () => {
+  const old = { ...S.defaults(), addThumbnail: ["ytcp-thumbnail-editor #add-photo-icon"] };
+  const t = await bootWithSaved(old);
+  try {
+    const cur = await t.mod.current();
+    assert.equal(cur.version, 2);
+    assert.deepEqual(cur.selectors.addThumbnail, ["ytcp-thumbnail-editor #add-photo-icon", "#add-photo-icon"]);
+    assert.match((await t.get("SELECT note FROM ui_selector_history WHERE version = 2")).note, /addThumbnail/);
+    await t.mod.initDb(); // khởi động lại server: không lên thêm phiên bản
+    assert.equal((await t.mod.current()).version, 2);
+  } finally { t.close(); }
+});
+
+test("nâng mặc định: admin đã sửa tay khóa đó -> giữ nguyên, không lên phiên bản", async () => {
+  const t = await bootWithSaved({ ...S.defaults(), addThumbnail: ["#admin-chon"] });
+  try {
+    const cur = await t.mod.current();
+    assert.equal(cur.version, 1);
+    assert.deepEqual(cur.selectors.addThumbnail, ["#admin-chon"]);
+    assert.equal((await t.get("SELECT changed FROM ui_selector_upgrades WHERE id = ?", [S.DEFAULT_UPGRADES[0].id])).changed, 0);
+  } finally { t.close(); }
+});
+
+test("nâng mặc định: đã chạy rồi thì admin đổi về giá trị cũ cũng không bị ghi đè lại", async () => {
+  const t = await bootWithSaved({ ...S.defaults(), addThumbnail: ["ytcp-thumbnail-editor #add-photo-icon"] }, { upgradesDone: true });
+  try {
+    const cur = await t.mod.current();
+    assert.equal(cur.version, 1);
+    assert.deepEqual(cur.selectors.addThumbnail, ["ytcp-thumbnail-editor #add-photo-icon"]);
   } finally { t.close(); }
 });

@@ -38,7 +38,7 @@
 
     { section: "upload", key: "title", group: "Bước Chi tiết", label: "Ô tiêu đề", defaults: ["#title-textarea #child-input #textbox"] },
     { section: "upload", key: "description", group: "Bước Chi tiết", label: "Ô mô tả", defaults: ["#description-textarea #child-input #textbox"] },
-    { section: "upload", key: "addThumbnail", group: "Bước Chi tiết", label: "Nút tải hình thu nhỏ lên (mở hộp chọn file)", defaults: ["ytcp-thumbnail-editor #add-photo-icon"] },
+    { section: "upload", key: "addThumbnail", group: "Bước Chi tiết", label: "Nút tải hình thu nhỏ lên (mở hộp chọn file)", defaults: ["ytcp-thumbnail-editor #add-photo-icon", "#add-photo-icon"] },
     { section: "upload", key: "thumbnailFileInput", group: "Bước Chi tiết", label: "Ô input file ẩn của thumbnail (nạp thẳng, không cần bấm)", defaults: [], optional: true },
 
     { section: "upload", key: "stepReview", group: "Lên lịch", label: "Bước “Chế độ hiển thị” trên thanh bước", defaults: ['[test-id="REVIEW"]'] },
@@ -88,6 +88,12 @@
     { section: "shared", key: "monetizationOff", group: "Bước Kiếm tiền (kênh BKT)", label: "Lựa chọn “Tắt” trong hộp chọn", defaults: ["ytcp-video-monetization-edit-dialog #radio-off"] },
     { section: "shared", key: "monetizationSave", group: "Bước Kiếm tiền (kênh BKT)", label: "Nút Xong của hộp chọn", defaults: ["ytcp-video-monetization-edit-dialog #save-button"] },
     { section: "shared", key: "monetizationCancel", group: "Bước Kiếm tiền (kênh BKT)", label: "Nút Hủy của hộp chọn", defaults: ["ytcp-video-monetization-edit-dialog #cancel-button"] },
+  ];
+
+  // Đổi giá trị MẶC ĐỊNH của một khóa sau khi đã lưu cấu hình: server tự áp lên bản đang dùng NẾU khóa đó vẫn đúng
+  // mặc định cũ (admin chưa sửa tay). Thêm một dòng mỗi lần đổi mặc định; không xóa dòng cũ.
+  const DEFAULT_UPGRADES = [
+    { id: "2026-12-09-add-photo-icon-fallback", key: "addThumbnail", from: ["ytcp-thumbnail-editor #add-photo-icon"], to: ["ytcp-thumbnail-editor #add-photo-icon", "#add-photo-icon"] },
   ];
 
   const BY_KEY = new Map(FIELDS.map((f) => [f.key, f]));
@@ -146,5 +152,5 @@
     return out;
   }
 
-  return { SECTIONS, FIELDS, KEYS, BY_KEY, MAX_ITEMS, MAX_LEN, defaults, validate, withDefaults, isXPath, placeholders };
+  return { SECTIONS, FIELDS, KEYS, BY_KEY, MAX_ITEMS, MAX_LEN, DEFAULT_UPGRADES, defaults, validate, withDefaults, isXPath, placeholders };
 });

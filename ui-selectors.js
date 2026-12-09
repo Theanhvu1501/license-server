@@ -27,10 +27,32 @@ module.exports = function createUiSelectors({ app, run, get, all, authenticate, 
     await run(`CREATE TABLE IF NOT EXISTS ui_selector_history (
       version INTEGER PRIMARY KEY,
       data TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, note TEXT)`);
+    await run("CREATE TABLE IF NOT EXISTS ui_selector_upgrades (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL, changed INTEGER NOT NULL)");
     if (!(await get("SELECT id FROM ui_selector_config WHERE id = 1"))) {
       const data = JSON.stringify(S.defaults()), at = nowIso();
       await run("INSERT INTO ui_selector_config (id, data, version, updated_at, updated_by) VALUES (1, ?, 1, ?, 'system')", [data, at]);
       await run("INSERT OR IGNORE INTO ui_selector_history (version, data, updated_at, updated_by, note) VALUES (1, ?, ?, 'system', 'Mặc định ban đầu')", [data, at]);
+    }
+    await applyDefaultUpgrades();
+  }
+
+  // Mặc định mới của một khóa: áp lên bản đang dùng nếu khóa đó vẫn là mặc định cũ (admin chưa sửa tay).
+  // Mỗi nâng cấp chỉ chạy MỘT lần (ghi vào ui_selector_upgrades), nên admin đổi về giá trị cũ sau đó thì không bị ghi đè lại.
+  async function applyDefaultUpgrades() {
+    const done = new Set((await all("SELECT id FROM ui_selector_upgrades")).map((r) => r.id));
+    const pending = S.DEFAULT_UPGRADES.filter((u) => !done.has(u.id));
+    if (!pending.length) return;
+    const cur = await current();
+    const next = { ...cur.selectors };
+    const applied = [];
+    for (const u of pending) {
+      const hit = JSON.stringify(next[u.key]) === JSON.stringify(u.from);
+      if (hit) { next[u.key] = [...u.to]; applied.push(u); }
+      await run("INSERT OR IGNORE INTO ui_selector_upgrades (id, applied_at, changed) VALUES (?, ?, ?)", [u.id, nowIso(), hit ? 1 : 0]);
+    }
+    if (applied.length) {
+      await save(next, "system", `Cập nhật mặc định: ${applied.map((u) => u.key).join(", ")}`);
+      log.info?.(`[ui-selectors] đã cập nhật mặc định: ${applied.map((u) => u.key).join(", ")}`);
     }
   }
 
